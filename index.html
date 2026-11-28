@@ -41,7 +41,7 @@
           </div>
           <div class="topbar-divider"></div>
           <label class="btn btn-primary btn-upload btn-upload--desktop">
-            <input type="file" accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff,image/svg+xml" multiple data-file-input>
+            <input type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/tiff,image/svg+xml" multiple data-file-input>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m11 11.85l-1.875 1.875q-.3.3-.712.288T7.7 13.7q-.275-.3-.288-.7t.288-.7l3.6-3.6q.15-.15.325-.212T12 8.425t.375.063t.325.212l3.6 3.6q.3.3.288.7t-.288.7q-.3.3-.712.313t-.713-.288L13 11.85V19q0 .425-.288.713T12 20t-.712-.288T11 19zM4 8V6q0-.825.588-1.412T6 4h12q.825 0 1.413.588T20 6v2q0 .425-.288.713T19 9t-.712-.288T18 8V6H6v2q0 .425-.288.713T5 9t-.712-.288T4 8"/></svg>
             <span>导入图像</span>
           </label>
@@ -69,7 +69,7 @@
             <svg class="icon-collapsed" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" hidden><path d="M18 3a3 3 0 0 1 2.995 2.824L21 6v12a3 3 0 0 1-2.824 2.995L18 21H6a3 3 0 0 1-2.995-2.824L3 18V6a3 3 0 0 1 2.824-2.995L6 3zm0 2H9v14h9a1 1 0 0 0 .993-.883L19 18V6a1 1 0 0 0-.883-.993zm-4.387 4.21l.094.083l2 2a1 1 0 0 1 .083 1.32l-.083.094l-2 2a1 1 0 0 1-1.497-1.32l.083-.094L13.585 12l-1.292-1.293a1 1 0 0 1-.083-1.32l.083-.094a1 1 0 0 1 1.32-.083"/></svg>
           </button>
           <label class="btn btn-primary btn-upload btn-upload--mobile">
-            <input type="file" accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff,image/svg+xml" multiple data-file-input>
+            <input type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/tiff,image/svg+xml" multiple data-file-input>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m11 11.85l-1.875 1.875q-.3.3-.712.288T7.7 13.7q-.275-.3-.288-.7t.288-.7l3.6-3.6q.15-.15.325-.212T12 8.425t.375.063t.325.212l3.6 3.6q.3.3.288.7t-.288.7q-.3.3-.712.313t-.713-.288L13 11.85V19q0 .425-.288.713T12 20t-.712-.288T11 19zM4 8V6q0-.825.588-1.412T6 4h12q.825 0 1.413.588T20 6v2q0 .425-.288.713T19 9t-.712-.288T18 8V6H6v2q0 .425-.288.713T5 9t-.712-.288T4 8"/></svg>
             <span>导入图像</span>
           </label>
@@ -111,8 +111,8 @@
       <div class="app-body">
         <aside class="control-panel" aria-label="效果参数" data-panel>
           <div class="panel-tabs" role="tablist">
-            <button type="button" class="panel-tab is-active" role="tab" data-panel-tab="static">静态</button>
-            <button type="button" class="panel-tab" role="tab" data-panel-tab="dynamic">动态（实验）</button>
+            <button type="button" class="panel-tab is-active" role="tab" aria-selected="true" data-panel-tab="static">静态</button>
+            <button type="button" class="panel-tab" role="tab" aria-selected="false" data-panel-tab="dynamic">动态（实验）</button>
           </div>
           <div class="notice-bar" data-notice>
             <svg width="13" height="13" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625zM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5m0 9a1 1 0 1 0 0-2a1 1 0 0 0 0 2" clip-rule="evenodd"/></svg>
@@ -196,14 +196,14 @@
                 <div class="panel-row panel-row-inline">
                   <span class="row-label">留出边距</span>
                   <label class="toggle toggle-compact">
-                    <input type="checkbox" data-control="canvasPadding">
+                    <input type="checkbox" data-control="canvasPadding" aria-label="留出边距">
                     <span class="toggle-track"><span class="toggle-thumb"></span></span>
                   </label>
                 </div>
                 <div class="panel-row panel-row-inline">
                   <span class="row-label">背景透明</span>
                   <label class="toggle toggle-compact">
-                    <input type="checkbox" data-control="transparent">
+                    <input type="checkbox" data-control="transparent" aria-label="背景透明">
                     <span class="toggle-track"><span class="toggle-thumb"></span></span>
                   </label>
                 </div>
@@ -233,7 +233,7 @@
               <div class="slider-row">
                 <div class="slider-head">
                   <span>点大小</span>
-                  <output data-output="scale">1</output>
+                  <output data-output="scale">1.00</output>
                 </div>
                 <input type="range" min="0.2" max="2.5" step="0.02" value="1" data-control="scale" aria-label="点大小">
               </div>
@@ -247,7 +247,7 @@
               <div class="slider-row">
                 <div class="slider-head">
                   <span>点密度</span>
-                  <output data-output="step">11</output>
+                  <output data-output="step">12</output>
                 </div>
                 <input type="range" min="1" max="21" step="1" value="12" data-control="step" aria-label="点密度">
               </div>
@@ -279,14 +279,14 @@
               <div class="slider-row">
                 <div class="slider-head">
                   <span>阈值</span>
-                  <output data-output="threshold">0</output>
+                  <output data-output="threshold">0.00</output>
                 </div>
                 <input type="range" min="0" max="5" step="0.01" value="0" data-control="threshold" aria-label="阈值">
               </div>
               <div class="slider-row">
                 <div class="slider-head">
                   <span>对比</span>
-                  <output data-output="contrast">1.2</output>
+                  <output data-output="contrast">1.20</output>
                 </div>
                 <input type="range" min="0.5" max="2" step="0.02" value="1.2" data-control="contrast" aria-label="对比">
               </div>
@@ -316,71 +316,10 @@
             </header>
             <div class="panel-body">
               <label class="btn btn-ghost btn-video-upload">
-                <input type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.gif" multiple data-file-input>
+                <input type="file" accept="video/mp4,video/webm,video/quicktime,video/x-m4v,.mp4,.webm,.mov,.m4v,.gif" multiple data-file-input>
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="9" height="10" rx="1.5"/><path d="M11 6l3-2v8l-3-2z" fill="currentColor" stroke="none"/></svg>
                 <span>选择视频/GIF</span>
               </label>
-            </div>
-          </section>
-
-          <section class="panel-section" data-tab="dynamic" aria-label="轮播">
-            <header class="section-header section-header-with-toggle">
-              <div class="section-header-left">
-                <span class="section-label">轮播</span>
-                <span class="section-hint">morph</span>
-              </div>
-              <label class="toggle toggle-compact">
-                <input type="checkbox" data-control="morph">
-                <span class="toggle-track"><span class="toggle-thumb"></span></span>
-              </label>
-            </header>
-            <div class="panel-body">
-              <div class="panel-row">
-                <span class="row-label">转场</span>
-                <div class="segmented segmented-two">
-                  <button type="button" class="is-active" data-transition="dissolve" aria-label="消隐" title="消隐">消隐</button>
-                  <button type="button" data-transition="path" aria-label="重组" title="重组">重组</button>
-                </div>
-              </div>
-              <div class="panel-row">
-                <span class="row-label">路径</span>
-                <div class="segmented segmented-five">
-                  <button type="button" class="is-active" data-path="radial" aria-label="中心路径" title="中心路径">◎</button>
-                  <button type="button" data-path="horizontal" aria-label="横扫路径" title="横扫路径">↔</button>
-                  <button type="button" data-path="vertical" aria-label="竖扫路径" title="竖扫路径">↕</button>
-                  <button type="button" data-path="diagonal" aria-label="斜切路径" title="斜切路径">↗</button>
-                  <button type="button" data-path="random" aria-label="随机路径" title="随机路径">∿</button>
-                </div>
-              </div>
-
-              <div class="slider-row">
-                <div class="slider-head">
-                  <span>转场时长</span>
-                  <output data-output="duration">1.70s</output>
-                </div>
-                <input type="range" min="0.6" max="4" step="0.05" value="1.7" data-control="duration" aria-label="转场时长">
-              </div>
-              <div class="slider-row">
-                <div class="slider-head">
-                  <span>空白</span>
-                  <output data-output="blank">0.24s</output>
-                </div>
-                <input type="range" min="0" max="1.5" step="0.03" value="0.24" data-control="blank" aria-label="空白">
-              </div>
-              <div class="slider-row">
-                <div class="slider-head">
-                  <span>停留</span>
-                  <output data-output="hold">0.55s</output>
-                </div>
-                <input type="range" min="0" max="2.5" step="0.05" value="0.55" data-control="hold" aria-label="停留">
-              </div>
-              <div class="slider-row">
-                <div class="slider-head">
-                  <span>漂移</span>
-                  <output data-output="drift">0.08</output>
-                </div>
-                <input type="range" min="0" max="0.5" step="0.01" value="0.08" data-control="drift" aria-label="漂移">
-              </div>
             </div>
           </section>
 
@@ -417,21 +356,21 @@
                 <div class="panel-row panel-row-inline">
                   <span class="row-label">网格</span>
                   <label class="toggle toggle-compact">
-                    <input type="checkbox" data-control="texture">
+                    <input type="checkbox" data-control="texture" aria-label="网格">
                     <span class="toggle-track"><span class="toggle-thumb"></span></span>
                   </label>
                 </div>
                 <div class="panel-row panel-row-inline">
                   <span class="row-label">反相</span>
                   <label class="toggle toggle-compact">
-                    <input type="checkbox" data-control="invert">
+                    <input type="checkbox" data-control="invert" aria-label="反相">
                     <span class="toggle-track"><span class="toggle-thumb"></span></span>
                   </label>
                 </div>
                 <div class="panel-row panel-row-inline">
                   <span class="row-label">允许半透明点</span>
                   <label class="toggle toggle-compact">
-                    <input type="checkbox" data-control="allowTransparency">
+                    <input type="checkbox" data-control="allowTransparency" aria-label="允许半透明点">
                     <span class="toggle-track"><span class="toggle-thumb"></span></span>
                   </label>
                 </div>
@@ -458,9 +397,9 @@
                   <span class="toggle-track"><span class="toggle-thumb"></span></span>
                   <span class="toggle-label">矢量缩放</span>
                 </label>
-                <span class="hint" tabindex="0" role="tooltip" aria-label="矢量缩放说明">
-                  <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1a7 7 0 1 1 0 14A7 7 0 0 1 8 1m0 6.25a.75.75 0 0 0-.75.75v3a.75.75 0 0 0 1.5 0V8a.75.75 0 0 0-.75-.75m0-3a.9.9 0 1 0 0 1.8.9.9 0 0 0 0-1.8"/></svg>
-                  <span class="hint-bubble">开启后放大不会模糊，但对内存与 CPU 压力会显著增大，会出现明显卡顿。</span>
+                <span class="hint" tabindex="0" aria-describedby="hint-vector-zoom">
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1a7 7 0 1 1 0 14A7 7 0 0 1 8 1m0 6.25a.75.75 0 0 0-.75.75v3a.75.75 0 0 0 1.5 0V8a.75.75 0 0 0-.75-.75m0-3a.9.9 0 1 0 0 1.8.9.9 0 0 0 0-1.8"/></svg>
+                  <span class="hint-bubble" id="hint-vector-zoom" role="tooltip">开启后放大不会模糊，但对内存与 CPU 压力会显著增大，会出现明显卡顿。</span>
                 </span>
               </div>
             </div>
@@ -474,7 +413,7 @@
             <canvas data-canvas role="img" aria-label="导入图像转换后的点阵半调预览"></canvas>
           </figure>
           <footer class="canvas-footer">
-            <span class="footer-text">滚轮缩放 拖拽平移 双击还原</span>
+            <span>滚轮缩放 拖拽平移 双击还原</span>
           </footer>
         </main>
       </div>
@@ -811,8 +750,11 @@
                 return;
               }
               var target = tab.dataset.panelTab;
-              tabs.forEach(function (t) { t.classList.remove('is-active'); });
-              tab.classList.add('is-active');
+              tabs.forEach(function (t) {
+                var on = t === tab;
+                t.classList.toggle('is-active', on);
+                t.setAttribute('aria-selected', on ? 'true' : 'false');
+              });
               sections.forEach(function (sec) {
                 var secTab = sec.dataset.tab;
                 if (secTab === target) {
@@ -826,11 +768,10 @@
           });
         }
 
-        if (document.readyState === 'loading') {
-          document.addEventListener('DOMContentLoaded', initPanelTabs);
-        } else {
-          initPanelTabs();
-        }
+        // 脚本位于 body 末尾，此时面板 DOM 已解析，立即初始化即可。
+        // 不能等 DOMContentLoaded：它要等 defer 的 113KB 主脚本下载执行完，
+        // 期间“动态”区块和提示条会先露出来再收起，产生明显跳变。
+        initPanelTabs();
       })();
     </script>
   </body>

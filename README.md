@@ -40,7 +40,6 @@ Made with ❤️ by [羽梦千景 Raku Inkyetta](https://github.com/AomiRaku)
 ## 实验性功能
 
 - 导入动态视频、GIF **（计划移除）**
-- 多素材转场：消隐 (dissolve) 和 点云重组 (point-path)**（计划移除）**
 - WebM 和 GIF 动态导出 **（计划移除，后期将随其他功能回归）**
 
 ## 其他

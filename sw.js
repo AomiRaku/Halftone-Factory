@@ -19,14 +19,19 @@
 
 const CACHE_PREFIX = 'halftone-factory-';
 // 需要让所有客户端强制重新下载全部资源时，把版本号往上加一位即可
-const CACHE_NAME = CACHE_PREFIX + 'v3';
+const CACHE_NAME = CACHE_PREFIX + 'v5';
 
 const PRECACHE_URLS = [
   './',
   './index.html',
   './factory-main.css',
   './factory-main.js',
-  './manifest.webmanifest'
+  './manifest.webmanifest',
+  // 默认样张与图标：缺了它们离线/安装后会没有画面或图标，体量很小值得预缓存
+  './assets/demo/DS.webp',
+  './assets/icons/icon-32.png',
+  './assets/icons/icon-192.png',
+  './assets/icons/icon-512.png'
 ];
 
 // 页面直接引用的关键资源：返回 HTML 时会给它们加上版本参数
@@ -314,9 +319,11 @@ async function fetchAndCache(req) {
 }
 
 function fallbackResponse(isHTML) {
+  // 只有导航请求才能回退到 HTML；CSS/JS/图片拿到 HTML 会被浏览器按 MIME 拒绝
+  if (!isHTML) return Promise.resolve(new Response('', { status: 504, statusText: 'Offline' }));
   return caches
     .match(abs(FALLBACK_URL))
-    .then((res) => (res ? toClient(res.clone(), isHTML) : new Response('', { status: 504, statusText: 'Offline' })));
+    .then((res) => (res ? toClient(res.clone(), true) : new Response('', { status: 504, statusText: 'Offline' })));
 }
 
 /* ---------------- fetch ---------------- */

@@ -21,8 +21,6 @@ const utilMenuToggle = document.querySelector('[data-util-menu-toggle]');
 const utilMenuPopover = document.querySelector('[data-util-menu-popover]');
 const shapeButtons = Array.from(document.querySelectorAll('[data-shape]'));
 const colorModeButtons = Array.from(document.querySelectorAll('[data-color-mode]'));
-const transitionButtons = Array.from(document.querySelectorAll('[data-transition]'));
-const pathButtons = Array.from(document.querySelectorAll('[data-path]'));
 const canvasBaseButtons = Array.from(document.querySelectorAll('[data-canvas-base]'));
 const controls = Array.from(document.querySelectorAll('[data-control]'));
 const panelToggle = document.querySelector('[data-panel-toggle]');
@@ -60,10 +58,6 @@ const outputs = {
   contrast: document.querySelector('[data-output="contrast"]'),
   detail: document.querySelector('[data-output="detail"]'),
   highlightDetail: document.querySelector('[data-output="highlightDetail"]'),
-  duration: document.querySelector('[data-output="duration"]'),
-  blank: document.querySelector('[data-output="blank"]'),
-  hold: document.querySelector('[data-output="hold"]'),
-  drift: document.querySelector('[data-output="drift"]'),
   canvasRes: document.querySelector('[data-output="canvasRes"]')
 };
 
@@ -73,9 +67,6 @@ const state = {
   // --- 形状与色彩 ---
   shape: 'dot',
   colorMode: 'pure',
-  // --- 动态转场参数 ---
-  transition: 'dissolve',
-  pathStyle: 'radial',
   // --- 点阵采样参数 ---
   step: 11,
   scale: 1,
@@ -86,11 +77,6 @@ const state = {
   contrast: 1.2,
   detail: 0.5,
   highlightDetail: 0.5,
-  // --- 动态时间参数 ---
-  duration: 1.7,
-  blank: 0.24,
-  hold: 0.55,
-  drift: 0.08,
   // --- 颜色值 ---
   ink: '#7c4c09',
   paper: '#f7f3ec',
@@ -101,15 +87,12 @@ const state = {
   transparent: false,
   texture: false,
   invert: false,
-  morph: false,
   allowTransparency: false,
   // --- 素材 ---
   sources: [],
   activeIndex: 0,
   // --- 动画播放 ---
   playing: false,
-  animationStart: performance.now(),
-  pausedAt: 0,
   frameId: 0,
   pointSets: [],
   pointSetSignature: '',
@@ -119,8 +102,8 @@ const state = {
   viewScale: 1,
   viewX: 0,
   viewY: 0,
-  viewResetToken: 0,
   vectorZoom: false,
+  canvasScale: 1,
   // --- 画布尺寸 ---
   canvasBase: 'width',
   canvasRes: 1000,
@@ -166,6 +149,7 @@ const showWelcome = () => {
 
   overlay.querySelector('[data-welcome-github]')?.addEventListener('click', () => {
     window.open('https://github.com/AomiRaku/Halftone-Factory', '_blank', 'noopener,noreferrer');
+    close();
   });
   overlay.querySelector('[data-welcome-start]')?.addEventListener('click', close);
 };
@@ -268,10 +252,10 @@ let giflerLoader = null;       // gifler 加载 Promise
 let mediaStage = null;         // 隐藏 DOM 容器，放 video/gif canvas
 let webmAbort = false;         // WebM 导出取消标志
 let gifAbort = false;          // GIF 导出取消标志
+let activeGifEncoder = null;   // 正在编码的 GIF 实例，用于中途取消
 
 // ==================== 通用工具函数 ====================
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-const lerp = (from, to, amount) => from + (to - from) * amount;
 const getSourceWidth = (source) => source.naturalWidth || source.videoWidth || source.width || 1;
 const getSourceHeight = (source) => source.naturalHeight || source.videoHeight || source.height || 1;
 const wait = (duration) => new Promise((resolve) => window.setTimeout(resolve, duration));
@@ -355,7 +339,7 @@ const buildTextureMetrics = (width, height) => {
   const diag = Math.hypot(width, height);
   const half = diag * 0.5;
   return {
-    grid, cx, cy, diag, half,
+    grid, cx, cy, half,
     startX: Math.floor((cx - half) / grid) * grid + grid * 0.5,
     endX: cx + half,
     startY: Math.floor((cy - half) / grid) * grid + grid * 0.5,
@@ -392,18 +376,22 @@ const paintBackgroundTexture = (width, height) => {
   context.stroke();
   context.fillStyle = `rgba(${mid.r}, ${mid.g}, ${mid.b}, 0.1)`;
 
+  // 交点用单个 Path2D 批量提交：高密度下这里的点数是平方级，逐点 fillRect 会非常慢
+  const dots = new Path2D();
   for (let y = startY; y < endY; y += grid) {
     for (let x = startX; x < endX; x += grid) {
-      context.fillRect(Math.round(x), Math.round(y), 1, 1);
+      dots.rect(Math.round(x), Math.round(y), 1, 1);
     }
   }
+  context.fill(dots);
 
   context.restore();
 };
 
 // ==================== 动态素材检测与媒体控制 ====================
 const isDynamicSource = (item) => item?.dynamic === true;
-const hasDynamicSource = () => state.sources.some(isDynamicSource);
+// 当前正在预览的素材是否是视频/GIF；只有它需要逐帧重绘
+const isActiveDynamic = () => isDynamicSource(state.sources[state.activeIndex]);
 
 const setMediaPlayback = (playing) => {
   state.sources.forEach((item) => {
@@ -452,7 +440,12 @@ const clearObjectUrls = () => {
   state.sources.forEach((item) => {
     if (item.kind === 'gif') item.animator?.stop?.();
   });
-  state.objectUrls.forEach((url) => URL.revokeObjectURL(url));
+  // 素材上记录的 URL 与总表可能有重复，用 Set 去重后再统一回收
+  const urls = new Set(state.objectUrls);
+  state.sources.forEach((item) => {
+    if (item.objectUrl) urls.add(item.objectUrl);
+  });
+  urls.forEach((url) => URL.revokeObjectURL(url));
   state.objectUrls = [];
   if (mediaStage) mediaStage.replaceChildren();
 };
@@ -478,8 +471,6 @@ const loadDemoSources = async () => {
   try {
     state.sources = await Promise.all(DEMO_SOURCES.map(loadDemoImage));
     state.activeIndex = 0;
-    state.animationStart = performance.now();
-    state.pausedAt = 0;
     invalidatePointSets();
     updatePlayButton();
     renderMenu();
@@ -490,6 +481,7 @@ const loadDemoSources = async () => {
     console.warn(error);
     state.playing = false;
     updatePlayButton();
+    setPanelDisabled(true);
     if (caption) setCaption('默认样张加载失败，请上传素材。');
   }
 };
@@ -506,18 +498,11 @@ const updateOutputs = () => {
   if (outputs.contrast) outputs.contrast.textContent = state.contrast.toFixed(2);
   if (outputs.detail) outputs.detail.textContent = state.detail.toFixed(2);
   if (outputs.highlightDetail) outputs.highlightDetail.textContent = state.highlightDetail.toFixed(2);
-  if (outputs.duration) outputs.duration.textContent = `${state.duration.toFixed(2)}s`;
-  if (outputs.blank) outputs.blank.textContent = `${state.blank.toFixed(2)}s`;
-  if (outputs.hold) outputs.hold.textContent = `${state.hold.toFixed(2)}s`;
-  if (outputs.drift) outputs.drift.textContent = state.drift.toFixed(2);
   if (outputs.canvasRes) outputs.canvasRes.textContent = String(state.canvasRes);
 };
 
-// 是否满足动画播放条件（多图 morph 或包含视频/GIF）
-const isPlayable = () => {
-  return (state.morph && state.sources.length > 1)
-    || hasDynamicSource();
-};
+// 是否满足动画播放条件（当前预览的是视频/GIF 素材）
+const isPlayable = () => isActiveDynamic();
 
 // 更新播放按钮的可见性 + 图标
 const updatePlayButton = () => {
@@ -526,7 +511,6 @@ const updatePlayButton = () => {
   playButton.hidden = !show;
   if (!show && state.playing) {
     state.playing = false;
-    state.pausedAt = 0;
     setMediaPlayback(false);
   }
   const label = state.playing ? '暂停预览' : '播放预览';
@@ -539,14 +523,18 @@ const updatePlayButton = () => {
 const removeSource = (idx) => {
   if (idx < 0 || idx >= state.sources.length) return;
   const removed = state.sources.splice(idx, 1)[0];
-  const removedPs = state.pointSets.splice(idx, 1)[0];
+  state.pointSets.splice(idx, 1);
   if (removed?.kind === 'gif') removed.animator?.stop?.();
   if (removed?.kind === 'video' && removed.source) {
     try { removed.source.pause?.(); } catch {}
     try { removed.source.remove?.(); } catch {}
   }
-  if (removed?.objectUrl) URL.revokeObjectURL(removed.objectUrl);
-  if (removedPs?.objectUrls) removedPs.objectUrls.forEach((u) => URL.revokeObjectURL(u));
+  if (removed?.objectUrl) {
+    URL.revokeObjectURL(removed.objectUrl);
+    const urlIndex = state.objectUrls.indexOf(removed.objectUrl);
+    if (urlIndex !== -1) state.objectUrls.splice(urlIndex, 1);
+  }
+  if (removed?.kind === 'gif' && removed.source?.parentNode) removed.source.remove();
 
   if (state.sources.length === 0) {
     state.activeIndex = 0;
@@ -561,6 +549,9 @@ const removeSource = (idx) => {
   updatePlayButton();
   invalidatePointSets();
   renderMenu();
+  // syncControlsFromState 定义在初始化块内，这里通过导出的钩子调用
+  window._syncControlsFromState?.();
+  if (state.sources.length === 0) setPanelDisabled(true);
   render();
 };
 
@@ -593,8 +584,15 @@ const renderMenu = () => {
 
     const thumb = document.createElement('div');
     thumb.className = 'popover-thumb';
-    const src = item.source?.src || '';
-    if (src) thumb.style.backgroundImage = `url("${src}")`;
+    // 图像/视频有 src 可直接当缩略图；GIF 的 source 是 canvas，取一帧转成 dataURL 并缓存
+    let thumbUrl = item.source?.src || '';
+    if (!thumbUrl && item.kind === 'gif') {
+      if (!item.thumbUrl) {
+        try { item.thumbUrl = item.source.toDataURL('image/png'); } catch (_) {}
+      }
+      thumbUrl = item.thumbUrl || '';
+    }
+    if (thumbUrl) thumb.style.backgroundImage = `url("${thumbUrl}")`;
 
     const meta = document.createElement('div');
     meta.className = 'popover-meta';
@@ -608,7 +606,11 @@ const renderMenu = () => {
     kindTag.className = `popover-kind popover-kind--${item.kind === 'video' ? 'video' : item.kind === 'gif' ? 'gif' : 'image'}`;
     kindTag.textContent = kindLabel;
     sub.appendChild(kindTag);
-    const dims = item.source?.naturalWidth ? `${item.source.naturalWidth}×${item.source.naturalHeight}` : '';
+    const dims = (() => {
+      const w = item.source?.naturalWidth || item.source?.videoWidth || (item.kind === 'gif' ? item.source?.width : 0);
+      const h = item.source?.naturalHeight || item.source?.videoHeight || (item.kind === 'gif' ? item.source?.height : 0);
+      return w && h ? `${w}×${h}` : '';
+    })();
     if (dims) {
       const dimSpan = document.createElement('span');
       dimSpan.className = 'popover-dims';
@@ -632,8 +634,8 @@ const renderMenu = () => {
     li.addEventListener('click', () => {
       if (state.activeIndex !== idx) {
         state.activeIndex = idx;
-        state.animationStart = performance.now();
         invalidatePointSets();
+        updatePlayButton();
         render();
         renderMenu();
       }
@@ -703,30 +705,50 @@ const hidePopoverBackdrop = () => {
   popoverBackdrop = null;
 };
 
+// 通用弹层开合：主菜单 / 导出菜单 / 工具菜单共用同一套过渡与 aria 处理
+const createPopover = (popover, toggle) => {
+  if (!popover || !toggle) {
+    return { open() {}, close() {}, toggle() {}, isOpen: () => false };
+  }
+  const open = () => {
+    popover.removeAttribute('hidden');
+    popover.classList.remove('is-closing');
+    requestAnimationFrame(() => popover.classList.add('is-open'));
+    toggle.setAttribute('aria-expanded', 'true');
+  };
+  const close = () => {
+    popover.classList.remove('is-open');
+    popover.classList.add('is-closing');
+    let settled = false;
+    const settle = () => {
+      if (settled) return;
+      settled = true;
+      popover.removeEventListener('transitionend', onEnd);
+      if (!popover.classList.contains('is-open')) {
+        popover.setAttribute('hidden', '');
+        popover.classList.remove('is-closing');
+      }
+    };
+    const onEnd = () => settle();
+    popover.addEventListener('transitionend', onEnd);
+    // 过渡被禁用（prefers-reduced-motion）时 transitionend 不会触发，兜底收尾
+    window.setTimeout(settle, 300);
+    toggle.setAttribute('aria-expanded', 'false');
+  };
+  return { open, close, isOpen: () => !popover.hasAttribute('hidden'), toggle: () => (popover.hasAttribute('hidden') ? open() : close()) };
+};
+
+const menuController = createPopover(menuPopover, menuToggle);
+
 const openMenu = () => {
-  if (!menuPopover || !menuToggle) return;
   renderMenu();
   showPopoverBackdrop();
-  menuPopover.removeAttribute('hidden');
-  menuPopover.classList.remove('is-closing');
-  requestAnimationFrame(() => menuPopover.classList.add('is-open'));
-  menuToggle.setAttribute('aria-expanded', 'true');
+  menuController.open();
 };
 
 const closeMenu = () => {
-  if (!menuPopover || !menuToggle) return;
   hidePopoverBackdrop();
-  menuPopover.classList.remove('is-open');
-  menuPopover.classList.add('is-closing');
-  const onEnd = () => {
-    menuPopover.removeEventListener('transitionend', onEnd);
-    if (!menuPopover.classList.contains('is-open')) {
-      menuPopover.setAttribute('hidden', '');
-      menuPopover.classList.remove('is-closing');
-    }
-  };
-  menuPopover.addEventListener('transitionend', onEnd);
-  menuToggle.setAttribute('aria-expanded', 'false');
+  menuController.close();
 };
 
 const toggleMenu = () => {
@@ -744,9 +766,7 @@ const setPanelDisabled = (disabled) => {
     if (el.closest('.popover-list')) return;
     el.disabled = disabled;
   });
-  if (!disabled && typeof updateSwatchAvailability === 'function') {
-    updateSwatchAvailability();
-  }
+  if (!disabled) updateSwatchAvailability();
 };
 
 // 通用确认对话框（Promise 风格，点击确定 resolve true，取消 resolve false）
@@ -771,10 +791,21 @@ const showConfirm = (message, opts = {}) => new Promise((resolve) => {
   requestAnimationFrame(() => overlay.classList.add('is-visible'));
   const ok = overlay.querySelector('[data-ok]');
   const cancel = overlay.querySelector('[data-cancel]');
+  let settled = false;
   const cleanup = (result) => {
+    if (settled) return;
+    settled = true;
+    document.removeEventListener('keydown', onKey, true);
     overlay.classList.remove('is-visible');
     setTimeout(() => { overlay.remove(); resolve(result); }, 300);
   };
+  const onKey = (e) => {
+    if (e.key !== 'Escape') return;
+    // 用捕获阶段拦下 Esc，避免把后面的设置/关于弹窗一起关掉
+    e.stopPropagation();
+    cleanup(false);
+  };
+  document.addEventListener('keydown', onKey, true);
   ok.addEventListener('click', () => cleanup(true));
   cancel.addEventListener('click', () => cleanup(false));
 });
@@ -810,11 +841,12 @@ const showAbout = () => {
   document.body.appendChild(overlay);
   requestAnimationFrame(() => overlay.classList.add('is-visible'));
   const close = () => {
+    document.removeEventListener('keydown', onKey);
     overlay.classList.remove('is-visible');
     setTimeout(() => overlay.remove(), 300);
   };
   overlay.querySelector('[data-about-done]').addEventListener('click', close);
-  const onKey = (e) => { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onKey); } };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
   document.addEventListener('keydown', onKey);
 };
 
@@ -848,45 +880,32 @@ const resetStaticParams = () => {
   window._scheduleRender?.();
 };
 
-const resetDynamicParams = () => {
-  state.transition = 'dissolve';
-  state.pathStyle = 'radial';
-  state.duration = 1.7;
-  state.blank = 0.24;
-  state.hold = 0.55;
-  state.drift = 0.08;
-  state.morph = false;
-  state.playing = false;
-  window._syncControlsFromState?.();
-  updatePlayButton();
-  window._scheduleRender?.();
-};
-
 // ==================== 面板 Tab 切换（静态 / 动态） ====================
 let _panelTabs = null;
 let _panelSections = null;
 let _panelNotice = null;
-let _panelTabStatic = null;
-let _panelTabDynamic = null;
 
 const initPanelTabRefs = () => {
   _panelTabs = document.querySelectorAll('.panel-tab');
   _panelSections = document.querySelectorAll('.panel-section');
   _panelNotice = document.querySelector('[data-notice]');
-  _panelTabStatic = document.querySelector('.panel-tab[data-panel-tab="static"]');
-  _panelTabDynamic = document.querySelector('.panel-tab[data-panel-tab="dynamic"]');
 };
 
 const switchPanelTab = (target) => {
   if (!_panelTabs) initPanelTabRefs();
-  _panelTabs.forEach((t) => t.classList.remove('is-active'));
-  const active = document.querySelector(`.panel-tab[data-panel-tab="${target}"]`);
-  if (active) active.classList.add('is-active');
+  _panelTabs.forEach((t) => {
+    const active = t.dataset.panelTab === target;
+    t.classList.toggle('is-active', active);
+    t.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
   _panelSections.forEach((sec) => {
     if (!sec.dataset.tab) return;
     sec.style.display = sec.dataset.tab === target ? '' : 'none';
   });
   if (_panelNotice) _panelNotice.style.display = target === 'dynamic' ? '' : 'none';
+  // 动态页只有视频导入与导出按钮，没有可重置的参数
+  const resetButton = document.querySelector('[data-reset-params]');
+  if (resetButton) resetButton.hidden = target === 'dynamic';
 };
 
 const setExperimentalEnabled = (enabled) => {
@@ -894,10 +913,7 @@ const setExperimentalEnabled = (enabled) => {
   saveSettingsToStorage();
   const tabsBar = document.querySelector('.panel-tabs');
   if (tabsBar) tabsBar.style.display = enabled ? '' : 'none';
-  if (!enabled) {
-    switchPanelTab('static');
-    resetDynamicParams();
-  }
+  if (!enabled) switchPanelTab('static');
 };
 
 const applySliderAntiMistouch = () => {
@@ -994,30 +1010,31 @@ const showSettings = () => {
     try {
       localStorage.clear();
     } catch (_) {}
+    // 直接重置内存状态后刷新页面；这里不要再写回存储，否则刚清掉的数据又被写回去
     state.experimental = false;
     state.sliderAntiMistouch = false;
     state.loadDemoOnStart = true;
-    if (typeof applySliderAntiMistouch === 'function') applySliderAntiMistouch();
-    if (typeof setExperimentalEnabled === 'function') setExperimentalEnabled(false);
-    demoToggle.checked = state.loadDemoOnStart;
-    sliderToggle.checked = state.sliderAntiMistouch;
-    expToggle.checked = state.experimental;
     location.reload();
   });
 
   const close = () => {
+    document.removeEventListener('keydown', onKey);
     overlay.classList.remove('is-visible');
     setTimeout(() => overlay.remove(), 300);
   };
   overlay.querySelector('[data-settings-done]').addEventListener('click', close);
-  const onKey = (e) => { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onKey); } };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
   document.addEventListener('keydown', onKey);
 };
 
 // ==================== 画布清空 ====================
 const clearCanvas = () => {
   if (!canvas || !context) return;
+  // 清空前先复位变换，否则按上一次的缩放比例清不干净
+  context.save();
+  context.setTransform(1, 0, 0, 1, 0, 0);
   context.clearRect(0, 0, canvas.width, canvas.height);
+  context.restore();
 };
 
 // ==================== 图像适配 ====================
@@ -1048,28 +1065,13 @@ const getPointSetSignature = (width, height, offsetX = 0, offsetY = 0) => [
   state.threshold,
   state.contrast,
   state.detail,
+  state.highlightDetail,
   state.invert,
-  state.pathStyle,
   state.sources.map((item) => item.name).join('|')
 ].join(':');
 
-// 根据 pathStyle 给每个点分配 order 值，用于排序（决定转场动画的空间渐变方向）
-const getPointOrder = ({ x, y, column, row, width, height, centerX, centerY }) => {
-  const normalizedX = x / Math.max(1, width);
-  const normalizedY = y / Math.max(1, height);
-  const radius = Math.hypot((x - centerX) / width, (y - centerY) / height);
-  const angle = Math.atan2(y - centerY, x - centerX);
-  const random = Math.sin(column * 127.1 + row * 311.7) * 43758.5453;
-
-  if (state.pathStyle === 'horizontal') return normalizedX * 100000 + normalizedY * 600;
-  if (state.pathStyle === 'vertical') return normalizedY * 100000 + normalizedX * 600;
-  if (state.pathStyle === 'diagonal') return (normalizedX + normalizedY) * 100000 + (normalizedY - normalizedX) * 900;
-  if (state.pathStyle === 'random') return (random - Math.floor(random)) * 100000;
-  return Math.round(radius * 260) * 10000 + Math.round((angle + Math.PI) * 1000);
-};
-
 // ==================== 半调核心：构建点集 ====================
-// 降采样 → 读取像素亮度 → 计算强度（含阈值/对比/暗部/亮部细节曲线） → 旋转 → 排序
+// 降采样 → 读取像素亮度 → 计算强度（含阈值/对比/暗部/亮部细节曲线） → 旋转
 const buildPointSet = (source, width, height, offsetX = 0, offsetY = 0) => {
   const step = state.step;
   const columns = Math.ceil(width / step);
@@ -1149,31 +1151,27 @@ const buildPointSet = (source, width, height, offsetX = 0, offsetY = 0) => {
         green,
         blue,
         luminance,
-        strength,
-        seed: (column * 12.9898 + row * 78.233) % 6.283,
-        order: getPointOrder({ x: ox, y: oy, column, row, width, height, centerX, centerY })
+        strength
       });
     }
   }
 
-  // 5) 按 order 排序，并给每个点分配 phase（0~1 的空间进度，用于 path 转场）
-  return points.sort((a, b) => a.order - b.order).map((point, index, list) => ({
-    ...point,
-    phase: list.length <= 1 ? 0 : index / (list.length - 1)
-  }));
+  return points;
 };
 
-// 构建当前所有素材的点集（动态素材每帧重建，静态素材签名缓存）
+// 构建当前所有素材的点集（视频/GIF 每帧重建，静态素材签名缓存）
 const rebuildPointSets = (width, height, offsetX = 0, offsetY = 0) => {
   const signature = getPointSetSignature(width, height, offsetX, offsetY);
-  if (hasDynamicSource()) {
-    state.pointSets = state.sources.map((item) => buildPointSet(item.source, width, height, offsetX, offsetY));
-    state.pointSetSignature = '';
-    return;
-  }
+  const needsFullRebuild = state.pointSetSignature !== signature
+    || state.pointSets.length !== state.sources.length;
+  if (!needsFullRebuild && !isActiveDynamic()) return;
 
-  if (state.pointSetSignature === signature && state.pointSets.length === state.sources.length) return;
-  state.pointSets = state.sources.map((item) => buildPointSet(item.source, width, height, offsetX, offsetY));
+  state.pointSets = state.sources.map((item, index) => {
+    if (needsFullRebuild || index === state.activeIndex) {
+      return buildPointSet(item.source, width, height, offsetX, offsetY);
+    }
+    return state.pointSets[index];
+  });
   state.pointSetSignature = signature;
 };
 
@@ -1181,65 +1179,11 @@ const invalidatePointSets = () => {
   state.pointSetSignature = '';
 };
 
-// 三次缓动
-const easeInOut = (value) => {
-  const t = clamp(value, 0, 1);
-  return t < 0.5 ? 4 * t * t * t : 1 - ((-2 * t + 2) ** 3) / 2;
-};
-
-// ==================== 动态转场状态机 ====================
-// 根据当前时间戳计算：fromIndex / toIndex / progress(0~1) / phase(hold/fadeOut/blank/fadeIn/path)
-const getMorphState = (timestamp) => {
-  const count = state.sources.length;
-  if (!state.morph || count < 2) return { fromIndex: state.activeIndex, toIndex: state.activeIndex, progress: 0, phase: 'still' };
-
-  const duration = Math.max(80, state.duration * 1000);
-  const hold = Math.max(0, state.hold * 1000);
-  const blank = Math.max(0, state.blank * 1000);
-  const isDissolve = state.transition === 'dissolve';
-  // dissolve 段: hold → fadeOut → blank → fadeIn
-  // path 段: hold → path-morph
-  const segment = isDissolve ? hold + duration + blank + duration : duration + hold;
-  const elapsed = Math.max(0, timestamp - state.animationStart);
-  const segmentIndex = Math.floor(elapsed / segment);
-  const local = elapsed % segment;
-  const fromIndex = (state.activeIndex + segmentIndex) % count;
-  const toIndex = (fromIndex + 1) % count;
-
-  if (isDissolve) {
-    if (local < hold) return { fromIndex, toIndex, progress: 0, phase: 'hold' };
-    const transitionLocal = local - hold;
-    if (transitionLocal < duration) {
-      return { fromIndex, toIndex, progress: easeInOut(transitionLocal / duration), phase: 'fadeOut' };
-    }
-    if (transitionLocal < duration + blank) {
-      return { fromIndex, toIndex, progress: 1, phase: 'blank' };
-    }
-
-    return {
-      fromIndex,
-      toIndex,
-      progress: easeInOut((transitionLocal - duration - blank) / duration),
-      phase: 'fadeIn'
-    };
-  }
-
-  const rawProgress = local < hold ? 0 : (local - hold) / duration;
-
-  return {
-    fromIndex,
-    toIndex,
-    progress: easeInOut(rawProgress),
-    phase: local < hold ? 'hold' : 'path'
-  };
-};
-
 // ==================== 绘制点集 ====================
 // 性能关键：使用 Path2D + batches 分桶，相同颜色/透明度/线宽的点聚合到同一个 Path2D，一次 fill/stroke
 // CHUNK=20000：单个 Path2D 过大时拆分成多个，避免浏览器卡顿
-const drawPointSet = (points, paper, ink, timestamp, visibility = 1, moving = false, colourCtx) => {
+const drawPointSet = (points, paper, ink, colourCtx) => {
   const baseRadius = state.step * 0.5 * state.scale;
-  const driftAmount = moving ? state.drift : 0;
   const shape = state.shape;
   const allowTransparency = state.allowTransparency;
   const batches = new Map();
@@ -1265,21 +1209,11 @@ const drawPointSet = (points, paper, ink, timestamp, visibility = 1, moving = fa
 
   for (let i = 0, len = points.length; i < len; i += 1) {
     const point = points[i];
-    const visibleStrength = point.strength * clamp(visibility, 0, 1);
-    if (visibleStrength <= 0.018) continue;
+    if (point.strength <= 0.018) continue;
 
-    const visSqrt = Math.sqrt(clamp(visibility, 0, 1));
-    const radius = Math.max(0.05, baseRadius * (1 - state.sizeWeight + visibleStrength * state.sizeWeight) * visSqrt);
-    let x = point.x;
-    let y = point.y;
-
-    // drift 漂移：动态播放时给静止点加正弦扰动，营造呼吸感
-    if (driftAmount) {
-      const tick = timestamp;
-      const seed = point.seed;
-      x += driftAmount * state.step * 0.7 * Math.sin(tick * 0.003 + seed);
-      y += driftAmount * state.step * 0.45 * Math.cos(tick * 0.0027 + seed * 1.7);
-    }
+    const radius = Math.max(0.05, baseRadius * (1 - state.sizeWeight + point.strength * state.sizeWeight));
+    const x = point.x;
+    const y = point.y;
 
     // 颜色量化：RGB 各右移 5 位再乘 32，量化到 32 级
     let fillStr, QR, QG, QB;
@@ -1295,7 +1229,7 @@ const drawPointSet = (points, paper, ink, timestamp, visibility = 1, moving = fa
     }
 
     const alpha = allowTransparency
-      ? clamp(0.18 + point.strength * 0.92, 0, 1) * clamp(visibility, 0, 1)
+      ? clamp(0.18 + point.strength * 0.92, 0, 1)
       : 1;
     const alphaBucket = Math.round(alpha * 20) / 20;
 
@@ -1408,56 +1342,6 @@ const drawPointSet = (points, paper, ink, timestamp, visibility = 1, moving = fa
   }
 };
 
-// dissolve 消隐转场：两图之间做淡出→空白→淡入
-const drawDissolve = (morph, paper, ink, timestamp, colourCtx) => {
-  const fromPoints = state.pointSets[morph.fromIndex] || [];
-  const toPoints = state.pointSets[morph.toIndex] || [];
-
-  if (morph.phase === 'blank') return;
-  if (morph.phase === 'fadeIn') {
-    drawPointSet(toPoints, paper, ink, timestamp, morph.progress, false, colourCtx);
-    return;
-  }
-
-  const visibility = morph.phase === 'fadeOut' ? 1 - morph.progress : 1;
-  drawPointSet(fromPoints, paper, ink, timestamp, visibility, false, colourCtx);
-};
-
-// path 重组转场：点按 phase（空间顺序）依次从 A 图位置滑到 B 图位置
-const drawMorph = (morph, paper, ink, timestamp, colourCtx) => {
-  const fromPoints = state.pointSets[morph.fromIndex] || [];
-  const toPoints = state.pointSets[morph.toIndex] || [];
-  const count = Math.max(fromPoints.length, toPoints.length);
-  const stagger = state.pathStyle === 'random' ? 0.5 : 0.38;
-  const morphed = new Array(count);
-
-  // 逐点插值：位置/强度/颜色 全 lerp，加一点 arc 弧线路径 + drift 扰动
-  for (let index = 0; index < count; index += 1) {
-    const fallback = toPoints[index] || fromPoints[index] || { x: 0, y: 0, strength: 0, seed: index * 0.017 };
-    const from = fromPoints[index] || { ...fallback, strength: 0 };
-    const to = toPoints[index] || { ...fallback, strength: 0 };
-    const phase = from.phase ?? to.phase ?? (count <= 1 ? 0 : index / (count - 1));
-    // 每个点按 phase 错开启动，产生空间渐变效果
-    const localProgress = easeInOut(clamp((morph.progress - phase * stagger) / (1 - stagger), 0, 1));
-    const arc = Math.sin(localProgress * Math.PI) * state.step * state.drift;
-    const seed = from.seed || to.seed || index * 0.017;
-    const strength = lerp(from.strength, to.strength, localProgress);
-
-    morphed[index] = {
-      x: lerp(from.x, to.x, localProgress) + Math.cos(seed) * arc,
-      y: lerp(from.y, to.y, localProgress) + Math.sin(seed) * arc,
-      strength,
-      seed,
-      red: lerp(from.red ?? fallback.red ?? 0, to.red ?? fallback.red ?? 0, localProgress),
-      green: lerp(from.green ?? fallback.green ?? 0, to.green ?? fallback.green ?? 0, localProgress),
-      blue: lerp(from.blue ?? fallback.blue ?? 0, to.blue ?? fallback.blue ?? 0, localProgress),
-      luminance: lerp(from.luminance ?? fallback.luminance ?? strength, to.luminance ?? fallback.luminance ?? strength, localProgress)
-    };
-  }
-
-  drawPointSet(morphed, paper, ink, timestamp, 1, false, colourCtx);
-};
-
 // ==================== 视图控制 ====================
 const applyView = () => {
   if (!canvas) return;
@@ -1476,12 +1360,28 @@ const updateStatusbar = () => {
   if (sizeLabel && canvas) sizeLabel.textContent = `${canvas.offsetWidth} × ${canvas.offsetHeight}`;
 };
 
+// 根节点用了 CSS zoom（.app-root 的 1.1 倍放大），getBoundingClientRect 返回的是缩放后的
+// 视觉像素，而 canvas 的 transform / viewX / viewY 用的是缩放前的布局像素。
+// 这里统一换算，否则滚轮缩放与捏合的锚点会偏移约 10%。
+const getViewMetrics = (wrap) => {
+  const rect = wrap.getBoundingClientRect();
+  const layoutWidth = wrap.offsetWidth || rect.width || 1;
+  const ratio = layoutWidth > 0 ? rect.width / layoutWidth : 1;
+  const zoom = ratio > 0 ? ratio : 1;
+  return {
+    rect,
+    zoom,
+    toLocal(clientX, clientY) {
+      return { x: (clientX - rect.left) / zoom, y: (clientY - rect.top) / zoom };
+    }
+  };
+};
+
 // 自动 fit 到画布容器中（首次加载 / 窗口 resize 后调用）
 const resetView = () => {
   state.viewScale = 1;
   state.viewX = 0;
   state.viewY = 0;
-  state.viewResetToken += 1;
 
   const wrap = canvas?.parentElement;
   const activeSource = state.sources[state.activeIndex]?.source || state.sources[0]?.source;
@@ -1497,33 +1397,25 @@ const resetView = () => {
 };
 
 // 渲染签名：决定是否需要重新绘制（命中缓存则直接贴回）
-const buildRenderSignature = (width, height, ratio) => {
-  const morph = state.morph && state.sources.length > 1;
-  return [
-    width, height, ratio.toFixed(5),
-    state.activeIndex,
-    state.shape, state.colorMode, state.pathStyle, state.transition,
-    state.step, state.scale, state.sizeWeight, state.markRotation, state.rotation, state.threshold, state.contrast,
-    state.detail, state.highlightDetail, state.invert,
-    state.paper, state.ink, state.shadowInk, state.midInk, state.highlightInk,
-    state.allowTransparency, state.texture, state.transparent,
-    morph ? 'morph' : (state.drift > 0.001 ? 'drift' : 'static'),
-    state.sources.map((s) => s.name).join('|')
-  ].join(':');
-};
+const buildRenderSignature = (width, height, ratio) => [
+  width, height, ratio.toFixed(5),
+  state.activeIndex,
+  state.shape, state.colorMode,
+  state.step, state.scale, state.sizeWeight, state.markRotation, state.rotation, state.threshold, state.contrast,
+  state.detail, state.highlightDetail, state.invert,
+  state.paper, state.ink, state.shadowInk, state.midInk, state.highlightInk,
+  state.allowTransparency, state.texture, state.transparent,
+  state.sources.map((s) => s.name).join('|')
+].join(':');
 
 const SHAPE_LABELS = { dot: '圆点', cross: '叉号', square: '方块', slash: '斜线', plus: '加号', triangle: '三角形' };
 
-const buildRenderCaption = (morph) => {
-  const displayIndex = morph ? morph.fromIndex : state.activeIndex;
-  const fromName = state.sources[displayIndex]?.name || '素材';
-  const toName = morph ? state.sources[morph.toIndex]?.name || fromName : fromName;
-  const activePoints = state.pointSets[displayIndex]?.length || 0;
-  const mediaMode = hasDynamicSource() ? '动态' : '静态';
+const buildRenderCaption = () => {
+  const name = state.sources[state.activeIndex]?.name || '素材';
+  const activePoints = state.pointSets[state.activeIndex]?.length || 0;
+  const mediaMode = isActiveDynamic() ? '动态' : '静态';
   const shapeLabel = SHAPE_LABELS[state.shape] || state.shape;
-  return morph
-    ? `${fromName} → ${toName} / ${mediaMode} / ${activePoints} 粒`
-    : `${fromName} / ${shapeLabel} / ${mediaMode} / ${activePoints} 粒`;
+  return `${name} / ${shapeLabel} / ${mediaMode} / ${activePoints} 粒`;
 };
 
 // ==================== 主渲染函数 ====================
@@ -1534,6 +1426,9 @@ const render = () => {
   if (zoomLabel) zoomLabel.parentElement?.classList.toggle('is-hidden', !hasSources);
   if (sizeLabel) sizeLabel.parentElement?.classList.toggle('is-hidden', !hasSources);
   if (!hasSources) {
+    state.pointSets = [];
+    state.pointSetSignature = '';
+    clearCanvas();
     setCaption('导入素材来开始');
     return;
   }
@@ -1543,7 +1438,6 @@ const render = () => {
   const width = dims.width;
   const height = dims.height;
   const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
-  const timestamp = state.playing ? performance.now() : state.pausedAt || performance.now();
   const sampleScale = Math.max(1, state.canvasScale || 1);
   const ratio = pixelRatio * sampleScale;
   const deviceWidth = Math.max(1, Math.round(width * ratio));
@@ -1564,12 +1458,7 @@ const render = () => {
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
   context.clearRect(0, 0, width, height);
 
-  const morph = state.morph && state.sources.length > 1 ? getMorphState(timestamp) : null;
-  const isAnimated = state.playing && (
-    (state.morph && state.sources.length > 1)
-    || state.drift > 0.001
-    || hasDynamicSource()
-  );
+  const isAnimated = state.playing && isActiveDynamic();
   const sig = buildRenderSignature(width, height, ratio);
 
   // 静态画面命中缓存：直接把 renderCache.canvas 贴回，省去重算
@@ -1579,7 +1468,7 @@ const render = () => {
     context.drawImage(renderCache.canvas, 0, 0, deviceWidth, deviceHeight, 0, 0, deviceWidth, deviceHeight);
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     updateOutputs();
-    if (caption) setCaption(state.exportStatus || buildRenderCaption(morph));
+    if (caption) setCaption(state.exportStatus || buildRenderCaption());
     return;
   }
 
@@ -1601,14 +1490,8 @@ const render = () => {
   context.lineJoin = 'round';
   rebuildPointSets(dims.contentW, dims.contentH, dims.offsetX, dims.offsetY);
 
-  // 4) 绘制：三种模式 —— dissolve / path morph / 单点集
-  if (state.morph && state.sources.length > 1 && state.transition === 'dissolve') {
-    drawDissolve(morph, paper, ink, timestamp, colourCtx);
-  } else if (state.morph && state.sources.length > 1) {
-    drawMorph(morph, paper, ink, timestamp, colourCtx);
-  } else {
-    drawPointSet(state.pointSets[state.activeIndex] || [], paper, ink, timestamp, 1, false, colourCtx);
-  }
+  // 4) 绘制当前素材的点集
+  drawPointSet(state.pointSets[state.activeIndex] || [], paper, ink, colourCtx);
 
   context.globalAlpha = 1;
 
@@ -1633,34 +1516,21 @@ const render = () => {
       setCaption(state.exportStatus);
       return;
     }
-    setCaption(buildRenderCaption(morph));
+    setCaption(buildRenderCaption());
   }
 };
 
 // ==================== 渲染循环 ====================
-// 仅 drift（静止点呼吸动效）时跳帧优化，每 3 帧才真正渲染一次，降低 CPU 占用
-let _renderFrameSkip = 0;
 const requestRenderLoop = () => {
   if (state.frameId) return;
 
-  _renderFrameSkip = 0;
   const tick = () => {
-    const isOnlyDrift = state.drift > 0.001 && !state.morph && !hasDynamicSource();
-    if (isOnlyDrift) {
-      _renderFrameSkip += 1;
-      if (_renderFrameSkip < 3) {
-        state.frameId = state.playing ? window.requestAnimationFrame(tick) : 0;
-        return;
-      }
-      _renderFrameSkip = 0;
-    }
     render();
     state.frameId = state.playing ? window.requestAnimationFrame(tick) : 0;
   };
 
   state.frameId = window.requestAnimationFrame(tick);
 };
-
 // ==================== 文件类型判断 ====================
 const isGifFile = (file) => file?.type === 'image/gif' || file?.name?.toLowerCase().endsWith('.gif');
 const isImageFile = (file) => file?.type.startsWith('image/') || /\.(gif|png|jpe?g|webp|avif)$/i.test(file?.name || '');
@@ -1696,24 +1566,51 @@ const loadGifFile = (file) => new Promise((resolve) => {
   const url = URL.createObjectURL(file);
   state.objectUrls.push(url);
 
+  let settled = false;
+  const dropUrl = () => {
+    URL.revokeObjectURL(url);
+    const at = state.objectUrls.indexOf(url);
+    if (at !== -1) state.objectUrls.splice(at, 1);
+  };
+  const succeed = (item) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    resolve(item);
+  };
+  const fail = () => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    dropUrl();
+    resolve(null);
+  };
+  // gifler 遇到损坏文件可能永远不回调，超时放弃，避免整批导入一直挂着
+  const timer = window.setTimeout(fail, 15000);
+
   loadGifler()
     .then((gifler) => {
       gifler(url).get((animator) => {
+        if (settled) {
+          animator?.stop?.();
+          return;
+        }
         const gifCanvas = document.createElement('canvas');
         gifCanvas.width = animator.width || 1;
         gifCanvas.height = animator.height || 1;
         appendMediaElement(gifCanvas);
         animator.animateInCanvas(gifCanvas);
-        resolve({
+        succeed({
           source: gifCanvas,
           name: file.name,
           kind: 'gif',
           dynamic: true,
-          animator
+          animator,
+          objectUrl: url
         });
       });
     })
-    .catch(() => resolve(null));
+    .catch(fail);
 });
 
 // 静态图片加载
@@ -1725,6 +1622,12 @@ const loadImageFile = (file) => new Promise((resolve) => {
 
   const url = URL.createObjectURL(file);
   state.objectUrls.push(url);
+  const fail = () => {
+    URL.revokeObjectURL(url);
+    const at = state.objectUrls.indexOf(url);
+    if (at !== -1) state.objectUrls.splice(at, 1);
+    resolve(null);
+  };
 
   const image = new Image();
   image.decoding = 'async';
@@ -1733,10 +1636,11 @@ const loadImageFile = (file) => new Promise((resolve) => {
       source: image,
       name: file.name,
       kind: 'image',
-      dynamic: false
+      dynamic: false,
+      objectUrl: url
     });
   }, { once: true });
-  image.addEventListener('error', () => resolve(null), { once: true });
+  image.addEventListener('error', fail, { once: true });
   image.src = url;
 });
 
@@ -1749,6 +1653,13 @@ const loadVideoFile = (file) => new Promise((resolve) => {
 
   const url = URL.createObjectURL(file);
   state.objectUrls.push(url);
+  const fail = () => {
+    URL.revokeObjectURL(url);
+    const at = state.objectUrls.indexOf(url);
+    if (at !== -1) state.objectUrls.splice(at, 1);
+    resolve(null);
+  };
+
   const video = document.createElement('video');
   video.muted = true;
   video.loop = true;
@@ -1763,11 +1674,12 @@ const loadVideoFile = (file) => new Promise((resolve) => {
       source: video,
       name: file.name,
       kind: 'video',
-      dynamic: true
+      dynamic: true,
+      objectUrl: url
     });
   }, { once: true });
 
-  video.addEventListener('error', () => resolve(null), { once: true });
+  video.addEventListener('error', fail, { once: true });
 });
 
 // 单文件分发：根据类型调用对应加载器
@@ -1779,18 +1691,29 @@ const loadMediaFile = (file) => {
 
 // 批量加载：把多文件并发读入，塞入 state.sources，自动开始动画
 const loadMediaFiles = async (files) => {
-  const mediaFiles = Array.from(files || [])
-    .filter((file) => isImageFile(file) || isVideoFile(file));
-  if (mediaFiles.length === 0) return;
+  const allFiles = Array.from(files || []);
+  if (allFiles.length === 0) return;
+  const mediaFiles = allFiles.filter((file) => isImageFile(file) || isVideoFile(file));
+  if (mediaFiles.length === 0) {
+    setExportStatus('不支持的文件格式，请选择图片或视频。');
+    clearExportStatusSoon();
+    return;
+  }
 
   const loaded = (await Promise.all(mediaFiles.map(loadMediaFile))).filter(Boolean);
-  if (loaded.length === 0) return;
+  if (loaded.length === 0) {
+    setExportStatus('无法读取所选素材，请确认格式后重试。');
+    clearExportStatusSoon();
+    return;
+  }
+  if (loaded.length < mediaFiles.length) {
+    setExportStatus(`已导入 ${loaded.length} 个素材，其余文件无法读取。`);
+    clearExportStatusSoon();
+  }
 
   state.sources.unshift(...loaded);
   state.activeIndex = 0;
-  state.animationStart = performance.now();
-  state.pausedAt = 0;
-  state.playing = state.sources.length > 1 || state.sources.some(isDynamicSource);
+  state.playing = isActiveDynamic();
   setMediaPlayback(state.playing);
   updatePlayButton();
   renderMenu();
@@ -1858,44 +1781,28 @@ const downloadBlob = (blob, filename) => {
   const link = document.createElement('a');
   link.download = filename;
   link.href = url;
+  // Safari 要求链接在文档里才能触发下载
+  document.body.appendChild(link);
   link.click();
+  link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1200);
 };
 
 // ==================== 导出：时长、PNG、SVG、GIF、WebM ====================
-// 自动决定导出时长：morph 模式按段数计算 / 视频取最长
+// 自动决定导出时长：当前素材是视频时取视频长度，否则给固定长度
 const getExportDurationMs = () => {
-  if (state.morph && state.sources.length > 1) {
-    const duration = Math.max(80, state.duration * 1000);
-    const hold = Math.max(0, state.hold * 1000);
-    const blank = Math.max(0, state.blank * 1000);
-    const segment = state.transition === 'dissolve'
-      ? hold + duration + blank + duration
-      : duration + hold;
-    return clamp(segment * state.sources.length, 2200, EXPORT_MAX_MS);
+  const active = state.sources[state.activeIndex];
+  if (active?.kind === 'video' && Number.isFinite(active.source.duration)) {
+    return clamp(active.source.duration * 1000, 2200, EXPORT_MAX_MS);
   }
-
-  const videoDurations = state.sources
-    .filter((item) => item.kind === 'video' && Number.isFinite(item.source.duration))
-    .map((item) => item.source.duration * 1000);
-
-  if (videoDurations.length > 0) return clamp(Math.max(...videoDurations), 2200, EXPORT_MAX_MS);
-  if (hasDynamicSource()) return 6000;
-  return 3000;
+  return isActiveDynamic() ? 6000 : 3000;
 };
 
-// 导出前让动画/视频/音频进入播放状态；返回快照以便还原
+// 导出前让视频/GIF 进入播放状态；返回快照以便还原
 const beginExportPlayback = () => {
-  const snapshot = {
-    playing: state.playing,
-    pausedAt: state.pausedAt,
-    animationStart: state.animationStart
-  };
+  const snapshot = { playing: state.playing };
 
-  if (!state.playing) {
-    const resumeFrom = state.pausedAt || performance.now();
-    state.animationStart += performance.now() - resumeFrom;
-    state.pausedAt = 0;
+  if (!state.playing && isActiveDynamic()) {
     state.playing = true;
     setMediaPlayback(true);
     updatePlayButton();
@@ -1908,8 +1815,6 @@ const beginExportPlayback = () => {
 const restoreExportPlayback = (snapshot) => {
   if (!snapshot || snapshot.playing) return;
   state.playing = false;
-  state.pausedAt = snapshot.pausedAt;
-  state.animationStart = snapshot.animationStart;
   setMediaPlayback(false);
   updatePlayButton();
   render();
@@ -1930,14 +1835,14 @@ const getSupportedWebmType = () => {
 const exportWebm = async () => {
   if (!canvas?.captureStream || !window.MediaRecorder) {
     setExportStatus('当前浏览器不支持 WebM 录制。');
-    clearExportStatusSoon('当前浏览器不支持 WebM 录制。');
+    clearExportStatusSoon();
     return;
   }
 
   const mimeType = getSupportedWebmType();
   if (!mimeType) {
     setExportStatus('当前浏览器没有可用的 WebM 编码器。');
-    clearExportStatusSoon('当前浏览器没有可用的 WebM 编码器。');
+    clearExportStatusSoon();
     return;
   }
 
@@ -1978,7 +1883,7 @@ const exportWebm = async () => {
       await stopped;
       stream.getTracks().forEach((track) => track.stop());
       setExportStatus('录制已取消。');
-      clearExportStatusSoon('录制已取消。');
+      clearExportStatusSoon();
       setButtonBusy(downloadWebmButton, false);
       return;
     }
@@ -1989,10 +1894,10 @@ const exportWebm = async () => {
     if (chunks.length === 0) throw new Error('empty recording');
     downloadBlob(new Blob(chunks, { type: mimeType }), `WEBM_dot_${getExportBaseName()}.webm`);
     setExportStatus('WebM 已生成并开始下载。');
-    clearExportStatusSoon('WebM 已生成并开始下载。');
+    clearExportStatusSoon();
   } catch (error) {
     setExportStatus('WebM 导出失败，请换 Chrome / Edge 再试。');
-    clearExportStatusSoon('WebM 导出失败，请换 Chrome / Edge 再试。');
+    clearExportStatusSoon();
     if (recorder && recorder.state !== 'inactive') { try { recorder.stop(); } catch {} }
     if (stream) stream.getTracks().forEach((track) => track.stop());
   } finally {
@@ -2039,6 +1944,8 @@ const loadGifEncoder = () => {
 const exportGif = async () => {
   if (downloadGifButton?.classList.contains('is-busy')) {
     gifAbort = true;
+    // 已经进入编码阶段时，采样循环不会再检查标志，必须让编码器自己中止
+    try { activeGifEncoder?.abort(); } catch (_) {}
     return;
   }
 
@@ -2068,6 +1975,7 @@ const exportGif = async () => {
       height: frameCanvas.height,
       workerScript: gifWorkerScriptUrl || GIF_WORKER_URL
     });
+    activeGifEncoder = gif;
 
     gif.on('progress', (progress) => {
       setExportStatus(`正在编码 GIF ${(progress * 100).toFixed(0)}%...`);
@@ -2098,34 +2006,34 @@ const exportGif = async () => {
     if (gifAbort) throw new Error('cancelled');
     downloadBlob(blob, `GIF_dot_${getExportBaseName()}.gif`);
     setExportStatus('GIF 已生成并开始下载。');
-    clearExportStatusSoon('GIF 已生成并开始下载。');
+    clearExportStatusSoon();
   } catch (error) {
     if (gifAbort || error?.message === 'cancelled' || error?.message === 'aborted') {
       setExportStatus('GIF 编码已取消。');
-      clearExportStatusSoon('GIF 编码已取消。');
+      clearExportStatusSoon();
     } else {
       setExportStatus('GIF 导出失败，可能是编码器加载受限，请先导出 WebM。');
-      clearExportStatusSoon('GIF 导出失败，可能是编码器加载受限，请先导出 WebM。');
+      clearExportStatusSoon();
     }
   } finally {
+    activeGifEncoder = null;
     restoreExportPlayback(snapshot);
     setButtonBusy(downloadGifButton, false);
   }
 };
 
 // ==================== SVG 导出 ====================
-// 根据点的形状 / 颜色 / 可见度生成单个 SVG 元素（circle/rect/line）
-const buildSvgMark = (x, y, strength, paper, ink, visibility, point, colourCtx) => {
-  const visibleStrength = strength * clamp(visibility, 0, 1);
-  if (visibleStrength <= 0.018) return '';
+// 根据点的形状 / 颜色生成单个 SVG 元素（circle/rect/line）
+const buildSvgMark = (x, y, strength, paper, ink, point, colourCtx) => {
+  if (strength <= 0.018) return '';
 
   const baseRadius = state.step * 0.5 * state.scale;
-  const radius = Math.max(0.05, baseRadius * (1 - state.sizeWeight + strength * state.sizeWeight) * Math.sqrt(clamp(visibility, 0, 1)));
+  const radius = Math.max(0.05, baseRadius * (1 - state.sizeWeight + strength * state.sizeWeight));
   const colour = getMarkColour(point, paper, ink, strength, colourCtx);
 
   const fillColor = rgbToHex(colour);
   const opacity = state.allowTransparency
-    ? clamp(0.18 + strength * 0.92, 0, 1) * clamp(visibility, 0, 1)
+    ? clamp(0.18 + strength * 0.92, 0, 1)
     : 1;
   const rotateAttr = state.markRotation ? ` transform="rotate(${state.markRotation.toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)})"` : '';
 
@@ -2172,59 +2080,12 @@ const buildSvgMark = (x, y, strength, paper, ink, visibility, point, colourCtx) 
   );
 };
 
-// 收集所有点对应的 SVG 标记字符串，支持 dissolve/path morph 两种过渡的插值
-const collectSvgMarks = (paper, ink, timestamp, colourCtx) => {
+// 收集当前素材所有点对应的 SVG 标记字符串
+const collectSvgMarks = (paper, ink, colourCtx) => {
   const marks = [];
-  const morph = getMorphState(timestamp);
-
-  const appendPointSet = (points, visibility = 1) => {
-    for (const point of points) {
-      marks.push(buildSvgMark(point.x, point.y, point.strength, paper, ink, visibility, point, colourCtx));
-    }
-  };
-
-  if (state.morph && state.sources.length > 1 && state.transition === 'dissolve') {
-    const fromPoints = state.pointSets[morph.fromIndex] || [];
-    const toPoints = state.pointSets[morph.toIndex] || [];
-
-    if (morph.phase === 'hold') {
-      appendPointSet(fromPoints, 1);
-    } else if (morph.phase === 'fadeOut') {
-      appendPointSet(fromPoints, 1 - morph.progress);
-    } else if (morph.phase === 'fadeIn') {
-      appendPointSet(toPoints, morph.progress);
-    }
-  } else if (state.morph && state.sources.length > 1) {
-    const fromPoints = state.pointSets[morph.fromIndex] || [];
-    const toPoints = state.pointSets[morph.toIndex] || [];
-    const count = Math.max(fromPoints.length, toPoints.length);
-    const stagger = state.pathStyle === 'random' ? 0.5 : 0.38;
-
-    for (let index = 0; index < count; index += 1) {
-      const fallback = toPoints[index] || fromPoints[index] || { x: 0, y: 0, strength: 0, seed: index * 0.017 };
-      const from = fromPoints[index] || { ...fallback, strength: 0 };
-      const to = toPoints[index] || { ...fallback, strength: 0 };
-      const phase = from.phase ?? to.phase ?? (count <= 1 ? 0 : index / (count - 1));
-      const localProgress = easeInOut(clamp((morph.progress - phase * stagger) / (1 - stagger), 0, 1));
-      const strength = lerp(from.strength, to.strength, localProgress);
-
-      if (strength <= 0.018) continue;
-
-      const colourPoint = {
-        red: lerp(from.red ?? fallback.red ?? 0, to.red ?? fallback.red ?? 0, localProgress),
-        green: lerp(from.green ?? fallback.green ?? 0, to.green ?? fallback.green ?? 0, localProgress),
-        blue: lerp(from.blue ?? fallback.blue ?? 0, to.blue ?? fallback.blue ?? 0, localProgress),
-        luminance: lerp(from.luminance ?? fallback.luminance ?? strength, to.luminance ?? fallback.luminance ?? strength, localProgress)
-      };
-
-      const x = lerp(from.x, to.x, localProgress);
-      const y = lerp(from.y, to.y, localProgress);
-      marks.push(buildSvgMark(x, y, strength, paper, ink, 1, colourPoint, colourCtx));
-    }
-  } else {
-    appendPointSet(state.pointSets[state.activeIndex] || [], 1);
+  for (const point of state.pointSets[state.activeIndex] || []) {
+    marks.push(buildSvgMark(point.x, point.y, point.strength, paper, ink, point, colourCtx));
   }
-
   return marks.filter(Boolean);
 };
 
@@ -2232,11 +2093,11 @@ const collectSvgMarks = (paper, ink, timestamp, colourCtx) => {
 const exportSvg = () => {
   if (state.sources.length === 0) {
     setExportStatus('请先上传或加载素材后再导出 SVG。');
-    clearExportStatusSoon('请先上传或加载素材后再导出 SVG。');
+    clearExportStatusSoon();
     return;
   }
 
-  setButtonBusy(downloadSvgButton, true, '生成');
+  setExportStatus('正在生成 SVG...');
 
   const activeSource = state.sources[state.activeIndex]?.source || state.sources[0]?.source;
   const dims = getCanvasDimensions(activeSource);
@@ -2245,20 +2106,17 @@ const exportSvg = () => {
 
   const wasPlaying = state.playing;
   if (wasPlaying) {
-    state.pausedAt = performance.now();
     state.playing = false;
     setMediaPlayback(false);
     updatePlayButton();
   }
 
-  const timestamp = state.pausedAt || performance.now();
-  invalidatePointSets();
   rebuildPointSets(dims.contentW, dims.contentH, dims.offsetX, dims.offsetY);
 
   const paper = hexToRgb(state.paper);
   const ink = hexToRgb(state.ink);
   const colourCtx = buildColourCtx();
-  const marks = collectSvgMarks(paper, ink, timestamp, colourCtx);
+  const marks = collectSvgMarks(paper, ink, colourCtx);
 
   const svgParts = [];
   svgParts.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">`);
@@ -2310,9 +2168,8 @@ const exportSvg = () => {
     render();
   }
 
-  setButtonBusy(downloadSvgButton, false);
   setExportStatus('SVG 已生成并开始下载。');
-  clearExportStatusSoon('SVG 已生成并开始下载。');
+  clearExportStatusSoon();
 };
 
 // ==================== 参数控件更新 ====================
@@ -2321,19 +2178,11 @@ const updateControl = (control) => {
   const key = control.dataset.control;
   if (!key) return;
 
-  const prevMorph = state.morph;
-
   if (control.type === 'checkbox') state[key] = control.checked;
   else if (control.type === 'range') {
     const raw = Number(control.value);
     state[key] = key === 'step' ? (23 - raw) : raw;
   } else state[key] = control.value;
-
-  if (key === 'morph' && state.morph && !prevMorph) {
-    state.animationStart = performance.now();
-  }
-
-  if (key === 'morph') updatePlayButton();
 
   // 这些参数影响点集本身，修改后必须 rebuildPointSets
   if (['step', 'rotation', 'threshold', 'contrast', 'detail', 'highlightDetail', 'invert'].includes(key)) invalidatePointSets();
@@ -2404,9 +2253,7 @@ if (canvas && context) {
   // 画布交互：滚轮缩放（以鼠标位置为中心）
   canvasWrap.addEventListener('wheel', (event) => {
     event.preventDefault();
-    const rect = canvasWrap.getBoundingClientRect();
-    const mx = event.clientX - rect.left;
-    const my = event.clientY - rect.top;
+    const { x: mx, y: my } = getViewMetrics(canvasWrap).toLocal(event.clientX, event.clientY);
 
     const zoomFactor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
     const newScale = clamp(state.viewScale * zoomFactor, 0.1, 6);
@@ -2449,6 +2296,7 @@ if (canvas && context) {
     if (pointers.size === 1) {
       // 单指模式：超过 3px 阈值后视为平移（避免与点击冲突）
       const [p] = pointers.values();
+      const zoom = getViewMetrics(canvasWrap).zoom;
       if (gestureMode !== 'pan') {
         gestureMode = 'pan';
         p._panStartX = event.clientX;
@@ -2464,21 +2312,22 @@ if (canvas && context) {
           p._panPrevY = event.clientY;
         }
       } else {
-        state.viewX += event.clientX - (p._panPrevX ?? event.clientX);
-        state.viewY += event.clientY - (p._panPrevY ?? event.clientY);
+        state.viewX += (event.clientX - (p._panPrevX ?? event.clientX)) / zoom;
+        state.viewY += (event.clientY - (p._panPrevY ?? event.clientY)) / zoom;
         p._panPrevX = event.clientX;
         p._panPrevY = event.clientY;
         applyView();
       }
     } else if (pointers.size === 2) {
       // 双指模式：捏合缩放（以两指中点为锚点）
-      const rect = canvasWrap.getBoundingClientRect();
       const pts = [...pointers.values()];
       const dx = pts[0].x - pts[1].x;
       const dy = pts[0].y - pts[1].y;
       const dist = Math.hypot(dx, dy);
-      const midX = (pts[0].x + pts[1].x) / 2 - rect.left;
-      const midY = (pts[0].y + pts[1].y) / 2 - rect.top;
+      const { x: midX, y: midY } = getViewMetrics(canvasWrap).toLocal(
+        (pts[0].x + pts[1].x) / 2,
+        (pts[0].y + pts[1].y) / 2
+      );
 
       if (gestureMode !== 'pinch') {
         // 进入捏合：记录当前两指距离、中心点和视口作为基准
@@ -2591,25 +2440,39 @@ if (canvas && context) {
       nativeRange.style.width = '100%';
       nativeRange.style.height = '44px';
 
-      nativeRange.addEventListener('input', () => {
+      // 浮层里的滑块与原行是同一个节点，输入时同步浮层数值和行内进度
+      const syncPopoverOutput = () => {
         popOutput.textContent = nativeRange.value;
         const pct = getRangePct(nativeRange);
         row.style.setProperty('--val-pct', pct.toFixed(2) + '%');
-      });
+      };
+      nativeRange.addEventListener('input', syncPopoverOutput);
 
       let closing = false;
+      let restored = false;
+      const restore = () => {
+        if (restored) return;
+        restored = true;
+        nativeRange.removeEventListener('input', syncPopoverOutput);
+        row.appendChild(nativeRange);
+        nativeRange.style.display = '';
+        nativeRange.style.width = '';
+        nativeRange.style.height = '';
+        popover.remove();
+        document.removeEventListener('keydown', onKey);
+      };
       const close = () => {
         if (closing) return;
         closing = true;
         popover.classList.remove('is-open');
-        panel.addEventListener('transitionend', () => {
-          row.appendChild(nativeRange);
-          nativeRange.style.display = '';
-          nativeRange.style.width = '';
-          nativeRange.style.height = '';
-          popover.remove();
-        }, { once: true });
+        panel.addEventListener('transitionend', restore, { once: true });
+        // 过渡被禁用（prefers-reduced-motion）时 transitionend 不会触发，兜底收尾
+        window.setTimeout(restore, 400);
       };
+      const onKey = (e) => {
+        if (e.key === 'Escape') close();
+      };
+      document.addEventListener('keydown', onKey);
       popover.querySelector('.slider-popover__backdrop').addEventListener('click', close);
     });
   });
@@ -2628,15 +2491,6 @@ if (canvas && context) {
 
   bindSegmented(shapeButtons, 'shape', 'shape');
   bindSegmented(colorModeButtons, 'colorMode', 'colorMode', { onChange: updateSwatchAvailability });
-  bindSegmented(transitionButtons, 'transition', 'transition', { onChange: () => {
-    state.animationStart = performance.now();
-    state.pausedAt = 0;
-  }});
-  bindSegmented(pathButtons, 'path', 'pathStyle', { onChange: () => {
-    state.animationStart = performance.now();
-    state.pausedAt = 0;
-    invalidatePointSets();
-  }});
   bindSegmented(canvasBaseButtons, 'canvasBase', 'canvasBase', { onChange: () => {
     resetView();
     invalidatePointSets();
@@ -2646,6 +2500,8 @@ if (canvas && context) {
   fileInputs.forEach(input => {
     input.addEventListener('change', () => {
       void loadMediaFiles(input.files);
+      // 清空 value，否则连续选择同一个文件不会再触发 change
+      input.value = '';
     });
   });
 
@@ -2660,45 +2516,34 @@ if (canvas && context) {
   document.querySelector('[data-menu-clear]')?.addEventListener('click', async () => {
     const ok = await showConfirm('确定要清空全部素材吗？此操作不可撤销。', { title: '清空全部素材', danger: true });
     if (!ok) return;
+    // 先停播放再清素材，否则视频元素会带着播放状态被直接移除
+    setMediaPlayback(false);
     clearObjectUrls();
     state.sources = [];
     state.activeIndex = 0;
     state.playing = false;
-    state.pausedAt = 0;
-    state.morph = false;
     state.pointSets = [];
     state.pointSetSignature = '';
-    setMediaPlayback(false);
+    state.exportStatus = '';
     updatePlayButton();
     renderMenu();
+    window._syncControlsFromState?.();
     render();
     setPanelDisabled(true);
     closeMenu();
   });
 
   // 导出菜单
+  const exportController = createPopover(exportPopover, exportToggle);
   const openExportMenu = () => {
     if (!exportPopover || !exportToggle) return;
     showPopoverBackdrop();
-    exportPopover.removeAttribute('hidden');
-    exportPopover.classList.remove('is-closing');
-    requestAnimationFrame(() => exportPopover.classList.add('is-open'));
-    exportToggle.setAttribute('aria-expanded', 'true');
+    exportController.open();
   };
   const closeExportMenu = () => {
     if (!exportPopover || !exportToggle) return;
     hidePopoverBackdrop();
-    exportPopover.classList.remove('is-open');
-    exportPopover.classList.add('is-closing');
-    const onEnd = () => {
-      exportPopover.removeEventListener('transitionend', onEnd);
-      if (!exportPopover.classList.contains('is-open')) {
-        exportPopover.setAttribute('hidden', '');
-        exportPopover.classList.remove('is-closing');
-      }
-    };
-    exportPopover.addEventListener('transitionend', onEnd);
-    exportToggle.setAttribute('aria-expanded', 'false');
+    exportController.close();
   };
   const toggleExportMenu = () => {
     if (!exportPopover) return;
@@ -2713,28 +2558,16 @@ if (canvas && context) {
   });
 
   // 工具菜单（关于 / 设置）
+  const utilController = createPopover(utilMenuPopover, utilMenuToggle);
   const openUtilMenu = () => {
     if (!utilMenuPopover || !utilMenuToggle) return;
     showPopoverBackdrop();
-    utilMenuPopover.removeAttribute('hidden');
-    utilMenuPopover.classList.remove('is-closing');
-    requestAnimationFrame(() => utilMenuPopover.classList.add('is-open'));
-    utilMenuToggle.setAttribute('aria-expanded', 'true');
+    utilController.open();
   };
   const closeUtilMenu = () => {
     if (!utilMenuPopover || !utilMenuToggle) return;
     hidePopoverBackdrop();
-    utilMenuPopover.classList.remove('is-open');
-    utilMenuPopover.classList.add('is-closing');
-    const onEnd = () => {
-      utilMenuPopover.removeEventListener('transitionend', onEnd);
-      if (!utilMenuPopover.classList.contains('is-open')) {
-        utilMenuPopover.setAttribute('hidden', '');
-        utilMenuPopover.classList.remove('is-closing');
-      }
-    };
-    utilMenuPopover.addEventListener('transitionend', onEnd);
-    utilMenuToggle.setAttribute('aria-expanded', 'false');
+    utilController.close();
   };
   const toggleUtilMenu = () => {
     if (!utilMenuPopover) return;
@@ -2776,23 +2609,13 @@ if (canvas && context) {
     }
   });
 
-  // 播放/暂停按钮
+  // 播放/暂停按钮（视频/GIF 素材）
   playButton?.addEventListener('click', () => {
     state.playing = !state.playing;
-
-    if (state.playing) {
-      const resumeFrom = state.pausedAt || performance.now();
-      state.animationStart += performance.now() - resumeFrom;
-      state.pausedAt = 0;
-      updatePlayButton();
-      setMediaPlayback(true);
-      requestRenderLoop();
-    } else {
-      state.pausedAt = performance.now();
-      updatePlayButton();
-      setMediaPlayback(false);
-      render();
-    }
+    updatePlayButton();
+    setMediaPlayback(state.playing);
+    if (state.playing) requestRenderLoop();
+    else render();
   });
 
   // 矢量缩放开关：缩放时 canvas 物理分辨率也跟着提升，让导出更清晰
@@ -2807,10 +2630,17 @@ if (canvas && context) {
 
   // PNG 导出：直接用 canvas.toDataURL，最简单
   downloadPngButton?.addEventListener('click', () => {
+    if (state.sources.length === 0) {
+      setExportStatus('请先上传或加载素材后再导出。');
+      clearExportStatusSoon();
+      return;
+    }
     const link = document.createElement('a');
     link.download = `PNG_dot_${getExportBaseName()}.png`;
     link.href = canvas.toDataURL('image/png');
+    document.body.appendChild(link);
     link.click();
+    link.remove();
   });
 
   downloadWebmButton?.addEventListener('click', () => {
@@ -2839,7 +2669,7 @@ if (canvas && context) {
       const valueEl = control.parentElement?.querySelector('[data-value]');
       if (valueEl) valueEl.textContent = typeof val === 'number' ? +val.toFixed(2) : val;
     });
-    [[shapeButtons, 'shape', 'shape'], [colorModeButtons, 'colorMode', 'colorMode'], [transitionButtons, 'transition', 'transition'], [pathButtons, 'path', 'pathStyle'], [canvasBaseButtons, 'canvasBase', 'canvasBase']]
+    [[shapeButtons, 'shape', 'shape'], [colorModeButtons, 'colorMode', 'colorMode'], [canvasBaseButtons, 'canvasBase', 'canvasBase']]
       .forEach(([btns, dk, sk]) => btns.forEach((btn) => btn.classList.toggle('is-active', btn.dataset[dk] === state[sk])));
     updateSwatchAvailability();
   };

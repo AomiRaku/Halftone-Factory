@@ -5,7 +5,6 @@
   --bg-2: #151925;
   --bg-3: #1c2130;
   --bg-4: #252c3e;
-  --surface: #141822;
   --surface-hover: #1a1f2d;
   --border-1: #1e2435;
   --border-2: #2a3246;
@@ -18,9 +17,6 @@
   --accent-mid: rgba(94, 234, 212, 0.4);
   --accent-strong: #2dd4bf;
   --danger: #f87171;
-  --shadow-sm: 0 1px 2px rgba(0,0,0,0.3);
-  --shadow-md: 0 4px 16px rgba(0,0,0,0.4);
-  --shadow-lg: 0 8px 40px rgba(0,0,0,0.5);
   --radius-xs: 3px;
   --radius-sm: 4px;
   --radius-md: 6px;
@@ -82,7 +78,6 @@ button:focus-visible, input:focus-visible {
 }
 
 .topbar-left,
-.topbar-center,
 .topbar-right {
   display: flex;
   align-items: center;
@@ -380,30 +375,10 @@ button:focus-visible, input:focus-visible {
   color: var(--accent);
 }
 
-.menu-item-accent {
-  color: var(--accent);
-}
-.menu-item-accent:hover {
-  background: var(--accent);
-  color: #042f2e;
-}
-
-.menu-divider {
-  height: 1px;
-  background: var(--border-1);
-  margin: 4px 8px;
-  list-style: none;
-}
-
 .btn-sm {
   height: 24px;
   padding: 0 8px;
   font-size: 11px;
-}
-
-.btn-ghost:hover {
-  background: var(--bg-3);
-  color: var(--text-1);
 }
 
 .btn-danger {
@@ -451,6 +426,9 @@ button:focus-visible, input:focus-visible {
   border-radius: var(--radius-lg);
   box-shadow: 0 20px 48px rgba(0, 0, 0, 0.5);
   padding: 22px 24px 18px;
+  /* 矮窗口/横屏手机上内容超过一屏时，让对话框内部滚动，标题与按钮始终可达 */
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
   animation: dialogIn 140ms var(--ease);
 }
 
@@ -487,22 +465,6 @@ button:focus-visible, input:focus-visible {
 .about-dialog {
   position: relative;
 }
-.about-close {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  border: 0;
-  background: transparent;
-  color: var(--text-4);
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-  transition: color 120ms var(--ease), background 120ms var(--ease);
-}
-.about-close:hover { color: var(--text-1); background: var(--bg-3); }
 .about-header {
   display: flex;
   align-items: center;
@@ -566,11 +528,6 @@ button:focus-visible, input:focus-visible {
   font-size: 11px;
   line-height: 1.6;
   color: var(--text-3);
-}
-.setting-force-hint {
-  font-size: 10px;
-  color: var(--text-4);
-  font-weight: 500;
 }
 .settings-title {
   font-size: 16px;
@@ -740,17 +697,6 @@ button:focus-visible, input:focus-visible {
   border-color: var(--accent-strong);
 }
 
-.icon-btn {
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-md);
-  display: grid;
-  place-items: center;
-  color: var(--text-2);
-  transition: background 120ms var(--ease), color 120ms var(--ease);
-}
-.icon-btn:hover { background: var(--bg-3); color: var(--text-1); }
-
 .mobile-tip {
   display: none;
   align-items: center;
@@ -882,14 +828,6 @@ html.panel-collapsed .btn-panel-toggle .icon-collapsed { display: block; }
   border-radius: var(--radius-sm, 8px);
 }
 
-.panel-section-footer {
-}
-
-.panel-section:has([data-control="morph"]:not(:checked)) .panel-body {
-  opacity: 0.4;
-  pointer-events: none;
-}
-
 .section-header {
   display: flex;
   align-items: center;
@@ -1012,7 +950,6 @@ html.panel-collapsed .btn-panel-toggle .icon-collapsed { display: block; }
 }
 
 .segmented-two { grid-template-columns: repeat(2, 1fr); }
-.segmented-five { grid-template-columns: repeat(5, 1fr); }
 
 .segmented button {
   min-width: 0;
@@ -1185,12 +1122,6 @@ html.panel-collapsed .btn-panel-toggle .icon-collapsed { display: block; }
 }
 
 /* ==================== Toggles ==================== */
-.toggles {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
 .toggle {
   position: relative;
   display: flex;
@@ -1292,8 +1223,6 @@ html.panel-collapsed .btn-panel-toggle .icon-collapsed { display: block; }
 }
 
 .toggle-sm {
-  --toggle-height: 20px;
-  --toggle-thumb: 14px;
   gap: 0;
   font-size: 11px;
   padding: 0;
@@ -1402,6 +1331,8 @@ html.panel-collapsed .btn-panel-toggle .icon-collapsed { display: block; }
   align-self: center;
   justify-content: center;
 }
+/* .btn 的 display 会盖掉 [hidden] 的默认样式，这里显式还原 */
+.btn-reset-params[hidden] { display: none; }
 
 /* ==================== Canvas Area ==================== */
 .canvas-area {
@@ -1446,31 +1377,6 @@ html.panel-collapsed .btn-panel-toggle .icon-collapsed { display: block; }
   min-width: 0;
   overflow: hidden;
   justify-content: flex-end;
-}
-
-.mode-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--accent);
-  font-family: var(--font-mono);
-  padding-right: 10px;
-  border-right: 1px solid var(--border-1);
-}
-
-.tag-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-  animation: pulse 2s ease-in-out infinite;
-}
-
-@keyframes pulse {
-  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 var(--accent-dim); }
-  50% { opacity: 0.7; box-shadow: 0 0 0 4px transparent; }
 }
 
 .info-pill {
@@ -1556,8 +1462,6 @@ html.panel-collapsed .btn-panel-toggle .icon-collapsed { display: block; }
   color: var(--text-4);
 }
 
-.footer-sep { opacity: 0.5; }
-
 /* ==================== Responsive ==================== */
 @media (max-width: 1100px) {
   :root { --panel-width: 232px; }
@@ -1586,7 +1490,6 @@ html.panel-collapsed .btn-panel-toggle .icon-collapsed { display: block; }
   }
 
   .topbar-left { gap: 6px; }
-  .topbar-center { display: none; }
   .topbar-right { width: 100%; flex-wrap: wrap; gap: 4px; }
   .topbar-right .btn-panel-toggle { margin-right: auto; }
 
@@ -1603,10 +1506,15 @@ html.panel-collapsed .btn-panel-toggle .icon-collapsed { display: block; }
   .btn.btn-upload--desktop { display: none; }
   .btn.btn-upload--mobile { display: inline-flex; }
 
-  .canvas-toolbar { display: none; }
+  .canvas-toolbar {
+    height: 32px;
+    padding: 0 8px;
+    gap: 8px;
+  }
+  /* 移动端保留播放/暂停入口（视频、GIF 都靠它），只隐藏信息栏与说明气泡 */
+  .canvas-toolbar .toolbar-right,
+  .canvas-toolbar .hint { display: none; }
   .canvas-footer { display: none; }
-
-  .swatches { grid-template-columns: repeat(5, 1fr); }
 
   .toggle-group .panel-row-inline {
     justify-content: space-between;
@@ -1732,10 +1640,6 @@ body.slider-anti-mistouch .slider-head output {
 }
 .slider-popover.is-open .slider-popover__backdrop { opacity: 1; }
 .slider-popover.is-open .slider-popover__panel { transform: translateY(0); }
-@keyframes slideUp {
-  from { transform: translateY(100%); }
-  to { transform: translateY(0); }
-}
 .slider-popover__label {
   display: flex;
   justify-content: space-between;
@@ -1767,18 +1671,6 @@ body.slider-anti-mistouch .slider-head output {
   appearance: none;
   background: transparent;
   position: relative;
-}
-.slider-popover input[type="range"]::before {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: var(--tick-pct, 50%);
-  width: 3px;
-  height: 40px;
-  transform: translate(-50%, -50%);
-  background: var(--text-3);
-  opacity: 0.35;
-  pointer-events: none;
 }
 .slider-popover input[type="range"]::-webkit-slider-runnable-track {
   height: 28px;
