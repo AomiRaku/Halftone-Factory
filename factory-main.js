@@ -1,6 +1,8 @@
 /* global gifler, GIF */
 // ==================== DOM 引用 ====================
 const canvas = document.querySelector('[data-canvas]');
+const overlayCanvas = document.querySelector('[data-overlay]');
+const overlayContext = overlayCanvas ? overlayCanvas.getContext('2d') : null;
 const caption = document.querySelector('[data-caption]');
 const zoomLabel = document.querySelector('[data-zoom-label]');
 const sizeLabel = document.querySelector('[data-size-label]');
@@ -108,6 +110,16 @@ const state = {
   canvasBase: 'width',
   canvasRes: 1000,
   canvasPadding: false,
+  // --- 模式 ---
+  mode: 'image',            // 'image' | 'create'
+  // --- 创造模式 ---
+  elements: [],             // 背景渐变 + 形状，数组顺序即绘制顺序（越后越上层）
+  selectedElementId: null,
+  canvasW: 1000,
+  canvasH: 1000,
+  creativeRevision: 0,      // 元素变更计数，用于点集/合成缓存
+  creativeCanvas: null,
+  creativeCanvasSig: '',
   // --- 功能开关 ---
   experimental: false,
   sliderAntiMistouch: false,
@@ -189,6 +201,11 @@ const GIFLER_SCRIPT_URL = 'https://cdn.jsdelivr.net/npm/gifler@0.1.0/gifler.min.
 // ==================== 画布尺寸计算 ====================
 // 根据基准分辨率和素材宽高比，计算最终画布的宽高及偏移量（支持留白边距）
 const getCanvasDimensions = (source) => {
+  if (state.mode === 'create') {
+    const width = Math.round(clamp(state.canvasW || 1000, 100, 3000));
+    const height = Math.round(clamp(state.canvasH || 1000, 100, 3000));
+    return { width, height, contentW: width, contentH: height, offsetX: 0, offsetY: 0 };
+  }
   if (!source) return { width: 1000, height: 1000, contentW: 1000, contentH: 1000, offsetX: 0, offsetY: 0 };
   const srcW = getSourceWidth(source);
   const srcH = getSourceHeight(source);
@@ -388,6 +405,967 @@ const paintBackgroundTexture = (width, height) => {
   context.restore();
 };
 
+// ==================== 创造模式：元素模型 ====================
+const ELEMENT_ACCENT = '#5eead4';
+const ELEMENT_HANDLE_FILL = '#0b0d12';
+const ELEMENT_MIN_SIZE = 100;
+const ELEMENT_MAX_SIZE = 3000;
+const ELEMENT_MAX_SIDES = 12;
+const ELEMENT_MIN_SIDES = 3;
+// 允许元素/渐变整个移出画布：画布外只画界定框和渐变线，内容本身会被画布裁掉
+const ELEMENT_POS_MIN = -1.5;
+const ELEMENT_POS_MAX = 2.5;
+const GRADIENT_POS_MIN = -1;
+const GRADIENT_POS_MAX = 2;
+
+const isCreateMode = () => state.mode === 'create';
+const findElement = (id) => state.elements.find((el) => el.id === id) || null;
+const getSelectedElement = () => findElement(state.selectedElementId);
+const distanceBetween = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+let elementSeq = 0;
+const nextElementId = () => `el-${++elementSeq}`;
+
+const SHAPE_NAMES = { circle: '圆形', square: '方形', polygon: '多边形' };
+
+const createShapeElement = (shape) => {
+  const index = state.elements.filter((el) => el.type === 'shape' && el.shape === shape).length + 1;
+  return {
+    id: nextElementId(),
+    type: 'shape',
+    shape,
+    name: `${SHAPE_NAMES[shape] || '形状'} ${index}`,
+    x: 0.5,
+    y: 0.5,
+    rx: 0.16,
+    ry: 0.16,
+    rotation: 0,
+    density: 1,
+    softness: 0,
+    sides: 6
+  };
+};
+
+// 新渐变的默认位置：默认在画布中心横贯；若这个位置已经被占用，就依次换用
+// 竖线/对角线，避免新渐变正好叠在已有渐变上（看起来像“没新建”）。
+const GRADIENT_DEFAULT_LINES = [
+  { p1: { x: 0, y: 0.5 }, p2: { x: 1, y: 0.5 } },
+  { p1: { x: 0.5, y: 0 }, p2: { x: 0.5, y: 1 } },
+  { p1: { x: 0.05, y: 0.05 }, p2: { x: 0.95, y: 0.95 } },
+  { p1: { x: 0.95, y: 0.05 }, p2: { x: 0.05, y: 0.95 } }
+];
+
+const sameGradientLine = (a, b) => (
+  Math.abs(a.p1.x - b.p1.x) < 1e-6
+  && Math.abs(a.p1.y - b.p1.y) < 1e-6
+  && Math.abs(a.p2.x - b.p2.x) < 1e-6
+  && Math.abs(a.p2.y - b.p2.y) < 1e-6
+  && Math.abs((a.mid ?? 0.5) - (b.mid ?? 0.5)) < 1e-6
+);
+
+const createGradientElement = (index = 1) => {
+  const element = {
+    id: nextElementId(),
+    type: 'gradient',
+    name: `线性渐变 ${index}`,
+    p1: { x: 0, y: 0.5 },
+    p2: { x: 1, y: 0.5 },
+    mid: 0.5
+  };
+  const existing = state.elements.filter((el) => el.type === 'gradient');
+  for (const line of GRADIENT_DEFAULT_LINES) {
+    element.p1 = { ...line.p1 };
+    element.p2 = { ...line.p2 };
+    if (!existing.some((el) => sameGradientLine(el, element))) break;
+  }
+  return element;
+};
+
+// 渐变始终垫在形状下面：保持“渐变在前、形状在后”的数组顺序
+const normalizeElementOrder = () => {
+  const gradients = [];
+  const shapes = [];
+  state.elements.forEach((el) => {
+    if (el.type === 'gradient') gradients.push(el);
+    else shapes.push(el);
+  });
+  state.elements = [...gradients, ...shapes];
+};
+
+const markCreativeContentChanged = () => {
+  state.creativeRevision += 1;
+  state.creativeCanvasSig = '';
+  invalidatePointSets();
+  updateElementPanel();
+  updateOverlay();
+  window._scheduleRender?.();
+  if (menuPopover && !menuPopover.hasAttribute('hidden')) renderMenu();
+};
+
+const selectElement = (id) => {
+  if (state.selectedElementId === id) return;
+  state.selectedElementId = id;
+  updateElementPanel();
+  updateOverlay();
+  if (menuPopover && !menuPopover.hasAttribute('hidden')) renderMenu();
+};
+
+const addElement = (kind) => {
+  if (!isCreateMode()) return;
+  if (kind === 'gradient') {
+    const gradientCount = state.elements.filter((el) => el.type === 'gradient').length;
+    const gradient = createGradientElement(gradientCount + 1);
+    // 插在所有渐变之后、形状之前，保持渐变作为背景层
+    state.elements.splice(gradientCount, 0, gradient);
+    selectElement(gradient.id);
+  } else if (SHAPE_NAMES[kind]) {
+    const element = createShapeElement(kind);
+    state.elements.push(element);
+    selectElement(element.id);
+  } else {
+    return;
+  }
+  markCreativeContentChanged();
+  renderMenu();
+};
+
+const deleteSelectedElement = () => {
+  const el = getSelectedElement();
+  if (!el) return;
+  const at = state.elements.indexOf(el);
+  if (at !== -1) state.elements.splice(at, 1);
+  state.selectedElementId = null;
+  markCreativeContentChanged();
+  renderMenu();
+};
+
+// ---- 属性面板 ----
+const updateElementPanel = () => {
+  const emptyEl = document.querySelector('[data-element-empty]');
+  const propsEl = document.querySelector('[data-element-props]');
+  if (!emptyEl || !propsEl) return;
+  const el = getSelectedElement();
+  emptyEl.hidden = !!el;
+  propsEl.hidden = !el;
+  if (!el) return;
+
+  const typeEl = document.querySelector('[data-element-type]');
+  const setRow = (name, visible) => {
+    const row = document.querySelector(`[data-el-row="${name}"]`);
+    if (row) row.hidden = !visible;
+  };
+
+  if (el.type === 'gradient') {
+    if (typeEl) typeEl.textContent = '线性渐变';
+    setRow('density', false);
+    setRow('softness', false);
+    setRow('sides', false);
+    setRow('mid', true);
+    const midInput = document.querySelector('[data-el-mid]');
+    const midOut = document.querySelector('[data-el-mid-out]');
+    if (midInput) midInput.value = String(el.mid ?? 0.5);
+    if (midOut) midOut.textContent = `${Math.round((el.mid ?? 0.5) * 100)}%`;
+    return;
+  }
+
+  if (typeEl) {
+    typeEl.textContent = el.shape === 'polygon'
+      ? `多边形 · ${el.sides} 边`
+      : (SHAPE_NAMES[el.shape] || '形状');
+  }
+  setRow('density', true);
+  setRow('softness', true);
+  setRow('sides', el.shape === 'polygon');
+  setRow('mid', false);
+
+  const densityInput = document.querySelector('[data-el-density]');
+  const densityOut = document.querySelector('[data-el-density-out]');
+  const softInput = document.querySelector('[data-el-softness]');
+  const softOut = document.querySelector('[data-el-softness-out]');
+  const sidesInput = document.querySelector('[data-el-sides]');
+  const sidesOut = document.querySelector('[data-el-sides-out]');
+  const density = clamp(el.density ?? 1, 0, 1);
+  if (densityInput) densityInput.value = String(density);
+  if (densityOut) densityOut.textContent = `${Math.round(density * 100)}%`;
+  if (softInput) softInput.value = String(el.softness);
+  if (softOut) softOut.textContent = el.softness.toFixed(2);
+  if (sidesInput) sidesInput.value = String(el.sides);
+  if (sidesOut) sidesOut.textContent = String(el.sides);
+};
+
+// ---- 合成到离屏画布（之后走同一条半调管线） ----
+const polygonPath = (ctx, rx, ry, sides) => {
+  ctx.beginPath();
+  for (let i = 0; i < sides; i += 1) {
+    const angle = -Math.PI / 2 + (i * Math.PI * 2) / sides;
+    const x = Math.cos(angle) * rx;
+    const y = Math.sin(angle) * ry;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+};
+
+const drawCreativeShape = (ctx, el, width, height) => {
+  const cx = el.x * width;
+  const cy = el.y * height;
+  const rx = Math.max(0.5, el.rx * width);
+  const ry = Math.max(0.5, el.ry * height);
+  const blur = el.softness > 0 ? el.softness * Math.min(width, height) * 0.06 : 0;
+  // 创造模式只出单色网点：形状用灰度表示“浓度”，颜色由全局网点颜色决定
+  const level = Math.round(255 * (1 - clamp(el.density ?? 1, 0, 1)));
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(el.rotation);
+  if (blur > 0 && 'filter' in ctx) ctx.filter = `blur(${blur.toFixed(2)}px)`;
+  ctx.fillStyle = `rgb(${level}, ${level}, ${level})`;
+  if (el.shape === 'circle') {
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (el.shape === 'square') {
+    ctx.fillRect(-rx, -ry, rx * 2, ry * 2);
+  } else {
+    polygonPath(ctx, rx, ry, el.sides);
+    ctx.fill();
+  }
+  ctx.restore();
+};
+
+// 把十六进制颜色 + 不透明度转成 rgba()，渐变端点需要支持透明
+const hexToRgba = (hex, alpha = 1) => {
+  const { r, g, b } = hexToRgb(hex);
+  return `rgba(${r}, ${g}, ${b}, ${clamp(alpha, 0, 1).toFixed(3)})`;
+};
+
+const drawCreativeGradient = (ctx, el, width, height) => {
+  const x1 = el.p1.x * width;
+  const y1 = el.p1.y * height;
+  let x2 = el.p2.x * width;
+  let y2 = el.p2.y * height;
+  // 起止点重合时 createLinearGradient 不会绘制任何内容，这里给个最小长度
+  if (Math.abs(x2 - x1) < 0.01 && Math.abs(y2 - y1) < 0.01) x2 = x1 + 1;
+  const gradient = ctx.createLinearGradient(x1, y1, x2, y2);
+  const mid = clamp(el.mid ?? 0.5, 0.05, 0.95);
+  // 渐变只是一张覆盖度遮罩，不应该被“反相”吃掉：按当前反相设置选黑/白，保证有色端始终满强度
+  const maskLevel = state.invert ? 255 : 0;
+  gradient.addColorStop(0, `rgba(${maskLevel}, ${maskLevel}, ${maskLevel}, 1)`);
+  gradient.addColorStop(mid, `rgba(${maskLevel}, ${maskLevel}, ${maskLevel}, 0.5)`);
+  gradient.addColorStop(1, `rgba(${maskLevel}, ${maskLevel}, ${maskLevel}, 0)`);
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, width, height);
+};
+
+const getCreativeCanvas = (width, height) => {
+  // 合成结果依赖：尺寸、元素版本、纸色、透明、以及反相（渐变遮罩的黑白取值随反相切换）
+  const sig = `${width}x${height}|${state.creativeRevision}|${state.paper}|${state.transparent ? 1 : 0}|${state.invert ? 1 : 0}`;
+  if (state.creativeCanvas && state.creativeCanvasSig === sig) return state.creativeCanvas;
+
+  let workCanvas = state.creativeCanvas;
+  if (!workCanvas) {
+    workCanvas = document.createElement('canvas');
+    state.creativeCanvas = workCanvas;
+  }
+  if (workCanvas.width !== width) workCanvas.width = width;
+  if (workCanvas.height !== height) workCanvas.height = height;
+
+  const ctx = workCanvas.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+
+  const hasGradient = state.elements.some((el) => el.type === 'gradient');
+  if (!hasGradient && !state.transparent) {
+    // 背景用纯白参与采样：留白处不会因为纸色偏灰而冒出细碎网点
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  // 数组顺序即绘制顺序：多个渐变按顺序叠加在底层，形状盖在渐变之上
+  for (const el of state.elements) {
+    if (el.type === 'gradient') drawCreativeGradient(ctx, el, width, height);
+    else drawCreativeShape(ctx, el, width, height);
+  }
+
+  state.creativeCanvasSig = sig;
+  return workCanvas;
+};
+
+// ---- 几何 / 命中测试 ----
+const getElementGeometry = (el, width, height) => ({
+  cx: el.x * width,
+  cy: el.y * height,
+  rx: Math.max(0.5, el.rx * width),
+  ry: Math.max(0.5, el.ry * height),
+  rotation: el.rotation
+});
+
+const getEditorScale = () => {
+  const wrap = canvas?.parentElement;
+  if (!wrap) return 1;
+  const metrics = getViewMetrics(wrap);
+  return Math.max(0.02, state.viewScale * (metrics.zoom || 1));
+};
+
+const getElementHandles = (el, width, height) => {
+  const g = getElementGeometry(el, width, height);
+  const cos = Math.cos(g.rotation);
+  const sin = Math.sin(g.rotation);
+  const toCanvas = (lx, ly) => ({
+    x: g.cx + lx * cos - ly * sin,
+    y: g.cy + lx * sin + ly * cos
+  });
+  const unit = 1 / getEditorScale();
+  const corners = [
+    [-g.rx, -g.ry],
+    [g.rx, -g.ry],
+    [g.rx, g.ry],
+    [-g.rx, g.ry]
+  ].map(([lx, ly]) => toCanvas(lx, ly));
+
+  // 四角 + 四边中点：角手柄双轴缩放，边手柄单轴缩放
+  const cornerHandles = [
+    { lx: -g.rx, ly: -g.ry, axis: 'both' },
+    { lx: g.rx, ly: -g.ry, axis: 'both' },
+    { lx: g.rx, ly: g.ry, axis: 'both' },
+    { lx: -g.rx, ly: g.ry, axis: 'both' }
+  ].map((h) => ({ ...h, ...toCanvas(h.lx, h.ly), kind: 'corner' }));
+  const edgeHandles = [
+    { lx: 0, ly: -g.ry, axis: 'y' },
+    { lx: g.rx, ly: 0, axis: 'x' },
+    { lx: 0, ly: g.ry, axis: 'y' },
+    { lx: -g.rx, ly: 0, axis: 'x' }
+  ].map((h) => ({ ...h, ...toCanvas(h.lx, h.ly), kind: 'edge' }));
+
+  return {
+    ...g,
+    unit,
+    corners,
+    handles: [...cornerHandles, ...edgeHandles],
+    rotate: toCanvas(0, -g.ry - 26 * unit),
+    plus: toCanvas(g.rx - 20 * unit, -14 * unit),
+    minus: toCanvas(g.rx - 20 * unit, 14 * unit)
+  };
+};
+
+// 依据手柄在屏幕上的朝向选择缩放光标
+const getResizeCursor = (rotation, axis, lx, ly) => {
+  const cos = Math.cos(rotation);
+  const sin = Math.sin(rotation);
+  const dx = lx * cos - ly * sin;
+  const dy = lx * sin + ly * cos;
+  if (axis === 'both') return dx * dy > 0 ? 'nwse-resize' : 'nesw-resize';
+  if (axis === 'x') return Math.abs(dx) >= Math.abs(dy) ? 'ew-resize' : 'ns-resize';
+  return Math.abs(dy) >= Math.abs(dx) ? 'ns-resize' : 'ew-resize';
+};
+
+const getGradientHandles = (el, width, height) => {
+  const p1 = { x: el.p1.x * width, y: el.p1.y * height };
+  const p2 = { x: el.p2.x * width, y: el.p2.y * height };
+  const mid = clamp(el.mid ?? 0.5, 0.05, 0.95);
+  return {
+    p1,
+    p2,
+    mid,
+    midPoint: { x: p1.x + (p2.x - p1.x) * mid, y: p1.y + (p2.y - p1.y) * mid }
+  };
+};
+
+const pointInPolygon = (ux, uy, sides) => {
+  let inside = false;
+  for (let i = 0, j = sides - 1; i < sides; j = i, i += 1) {
+    const ai = -Math.PI / 2 + (i * Math.PI * 2) / sides;
+    const aj = -Math.PI / 2 + (j * Math.PI * 2) / sides;
+    const xi = Math.cos(ai);
+    const yi = Math.sin(ai);
+    const xj = Math.cos(aj);
+    const yj = Math.sin(aj);
+    if ((yi > uy) !== (yj > uy) && ux < ((xj - xi) * (uy - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+};
+
+const hitTestElement = (el, px, py, width, height) => {
+  const g = getElementGeometry(el, width, height);
+  const dx = px - g.cx;
+  const dy = py - g.cy;
+  const cos = Math.cos(-g.rotation);
+  const sin = Math.sin(-g.rotation);
+  const lx = dx * cos - dy * sin;
+  const ly = dx * sin + dy * cos;
+  if (el.shape === 'square') return Math.abs(lx) <= g.rx && Math.abs(ly) <= g.ry;
+  if (el.shape === 'circle') return (lx / g.rx) ** 2 + (ly / g.ry) ** 2 <= 1;
+  return pointInPolygon(lx / g.rx, ly / g.ry, el.sides);
+};
+
+// ---- 选中框 / 手柄 / 渐变线（独立 overlay，不参与导出） ----
+// ---- 选中框 / 手柄 / 渐变线（独立 overlay，不参与导出） ----
+// overlay 铺满整个预览区而不是只有画布大小：这样元素/渐变线移出画布后，
+// 界定框与渐变线仍然可见；元素内容本身只画在主画布上，天然被画布边界裁掉。
+const ensureOverlayViewport = () => {
+  if (!overlayCanvas || !overlayContext || !canvas) return null;
+  const wrap = canvas.parentElement;
+  if (!wrap) return null;
+  const width = Math.max(1, wrap.clientWidth);
+  const height = Math.max(1, wrap.clientHeight);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const deviceWidth = Math.max(1, Math.round(width * dpr));
+  const deviceHeight = Math.max(1, Math.round(height * dpr));
+  if (overlayCanvas.width !== deviceWidth || overlayCanvas.height !== deviceHeight) {
+    overlayCanvas.width = deviceWidth;
+    overlayCanvas.height = deviceHeight;
+  }
+  overlayCanvas.style.width = `${width}px`;
+  overlayCanvas.style.height = `${height}px`;
+  overlayContext.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { width, height };
+};
+
+const canvasToOverlay = (x, y) => ({
+  x: state.viewX + x * state.viewScale,
+  y: state.viewY + y * state.viewScale
+});
+
+const drawGradientGuides = (ctx, el, width, height) => {
+  const { p1, p2, mid, midPoint } = getGradientHandles(el, width, height);
+  const s1 = canvasToOverlay(p1.x, p1.y);
+  const s2 = canvasToOverlay(p2.x, p2.y);
+  const sm = canvasToOverlay(midPoint.x, midPoint.y);
+
+  const gradient = ctx.createLinearGradient(s1.x, s1.y, s2.x, s2.y);
+  gradient.addColorStop(0, hexToRgba(state.ink, 1));
+  gradient.addColorStop(mid, hexToRgba(state.ink, 0.5));
+  gradient.addColorStop(1, hexToRgba(state.ink, 0));
+
+  // 先铺一条深色描边，保证浅色在浅色画布上也看得见
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+  ctx.lineWidth = 7;
+  ctx.beginPath();
+  ctx.moveTo(s1.x, s1.y);
+  ctx.lineTo(s2.x, s2.y);
+  ctx.stroke();
+
+  ctx.strokeStyle = gradient;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(s1.x, s1.y);
+  ctx.lineTo(s2.x, s2.y);
+  ctx.stroke();
+
+  // 两端手柄
+  [[s1.x, s1.y], [s2.x, s2.y]].forEach(([x, y]) => {
+    ctx.beginPath();
+    ctx.arc(x, y, 6, 0, Math.PI * 2);
+    ctx.fillStyle = ELEMENT_HANDLE_FILL;
+    ctx.fill();
+    ctx.strokeStyle = ELEMENT_ACCENT;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  });
+
+  // 中点手柄（菱形），拖动可改变渐变过渡的重心
+  const half = 7;
+  ctx.beginPath();
+  ctx.moveTo(sm.x, sm.y - half);
+  ctx.lineTo(sm.x + half, sm.y);
+  ctx.lineTo(sm.x, sm.y + half);
+  ctx.lineTo(sm.x - half, sm.y);
+  ctx.closePath();
+  ctx.fillStyle = ELEMENT_ACCENT;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+};
+
+const updateOverlay = () => {
+  if (!overlayCanvas || !overlayContext || !canvas) return;
+  if (!isCreateMode()) {
+    // 图像模式下 overlay 完全没用，避免每帧清空整块画布
+    if (overlayCanvas.classList.contains('is-hidden')) return;
+    overlayCanvas.classList.add('is-hidden');
+    overlayContext.setTransform(1, 0, 0, 1, 0, 0);
+    overlayContext.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+    return;
+  }
+
+  overlayCanvas.classList.remove('is-hidden');
+  const view = ensureOverlayViewport();
+  if (!view) return;
+  const ctx = overlayContext;
+  ctx.clearRect(0, 0, view.width, view.height);
+
+  const selected = getSelectedElement();
+  if (!selected) return;
+  const dims = getCanvasDimensions(null);
+
+  if (selected.type === 'gradient') {
+    drawGradientGuides(ctx, selected, dims.width, dims.height);
+    return;
+  }
+
+  const g = getElementHandles(selected, dims.width, dims.height);
+  const corners = g.corners.map((corner) => canvasToOverlay(corner.x, corner.y));
+  const rotate = canvasToOverlay(g.rotate.x, g.rotate.y);
+
+  ctx.strokeStyle = ELEMENT_ACCENT;
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([6, 4]);
+  ctx.beginPath();
+  corners.forEach((corner, index) => {
+    if (index === 0) ctx.moveTo(corner.x, corner.y);
+    else ctx.lineTo(corner.x, corner.y);
+  });
+  ctx.closePath();
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 旋转手柄
+  const topMid = { x: (corners[0].x + corners[1].x) / 2, y: (corners[0].y + corners[1].y) / 2 };
+  ctx.beginPath();
+  ctx.moveTo(topMid.x, topMid.y);
+  ctx.lineTo(rotate.x, rotate.y);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(rotate.x, rotate.y, 5.5, 0, Math.PI * 2);
+  ctx.fillStyle = ELEMENT_HANDLE_FILL;
+  ctx.fill();
+  ctx.stroke();
+
+  // 四角 + 四边缩放点
+  for (const handle of g.handles) {
+    const point = canvasToOverlay(handle.x, handle.y);
+    const half = handle.kind === 'corner' ? 5 : 4;
+    ctx.fillStyle = ELEMENT_HANDLE_FILL;
+    ctx.fillRect(point.x - half, point.y - half, half * 2, half * 2);
+    ctx.strokeRect(point.x - half, point.y - half, half * 2, half * 2);
+  }
+
+  // 多边形的边数加减手柄
+  if (selected.shape === 'polygon') {
+    const controls = [
+      { point: g.plus, delta: 1 },
+      { point: g.minus, delta: -1 }
+    ];
+    for (const control of controls) {
+      const point = canvasToOverlay(control.point.x, control.point.y);
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, 8, 0, Math.PI * 2);
+      ctx.fillStyle = ELEMENT_HANDLE_FILL;
+      ctx.fill();
+      ctx.strokeStyle = ELEMENT_ACCENT;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(point.x - 4, point.y);
+      ctx.lineTo(point.x + 4, point.y);
+      if (control.delta > 0) {
+        ctx.moveTo(point.x, point.y - 4);
+        ctx.lineTo(point.x, point.y + 4);
+      }
+      ctx.stroke();
+    }
+  }
+};
+
+
+// ---- 画布上的选择与变换 ----
+let editDrag = null;
+let editPointerId = null;
+let editDragCursor = 'grabbing';
+
+const canvasPointFromEvent = (event) => {
+  const wrap = canvas?.parentElement;
+  if (!wrap) return { x: 0, y: 0, scale: 1 };
+  const metrics = getViewMetrics(wrap);
+  const local = metrics.toLocal(event.clientX, event.clientY);
+  return {
+    x: (local.x - state.viewX) / state.viewScale,
+    y: (local.y - state.viewY) / state.viewScale,
+    scale: getEditorScale()
+  };
+};
+
+const beginCanvasEdit = (event) => {
+  if (!isCreateMode()) return false;
+  const p = canvasPointFromEvent(event);
+  const dims = getCanvasDimensions(null);
+  const width = dims.width;
+  const height = dims.height;
+  const grab = 9 / Math.max(0.05, p.scale);
+  const selected = getSelectedElement();
+
+  if (selected) {
+    if (selected.type === 'gradient') {
+      const handles = getGradientHandles(selected, width, height);
+      if (distanceBetween(p, handles.p1) <= grab) {
+        editDrag = { kind: 'gradient', id: selected.id, endpoint: 'p1' };
+        editDragCursor = 'grabbing';
+        return true;
+      }
+      if (distanceBetween(p, handles.p2) <= grab) {
+        editDrag = { kind: 'gradient', id: selected.id, endpoint: 'p2' };
+        editDragCursor = 'grabbing';
+        return true;
+      }
+      if (distanceBetween(p, handles.midPoint) <= grab) {
+        editDrag = { kind: 'gradient-mid', id: selected.id };
+        editDragCursor = 'grabbing';
+        return true;
+      }
+    } else {
+      const handles = getElementHandles(selected, width, height);
+      if (distanceBetween(p, handles.rotate) <= grab) {
+        editDrag = {
+          kind: 'rotate',
+          id: selected.id,
+          startAngle: Math.atan2(p.y - handles.cy, p.x - handles.cx),
+          startRotation: selected.rotation
+        };
+        editDragCursor = 'grabbing';
+        return true;
+      }
+      const resizeHandle = handles.handles.find((handle) => distanceBetween(p, handle) <= grab);
+      if (resizeHandle) {
+        editDrag = { kind: 'resize', id: selected.id, axes: resizeHandle.axis };
+        editDragCursor = getResizeCursor(selected.rotation, resizeHandle.axis, resizeHandle.lx, resizeHandle.ly);
+        return true;
+      }
+      if (selected.shape === 'polygon') {
+        if (distanceBetween(p, handles.plus) <= grab) {
+          selected.sides = clamp(selected.sides + 1, ELEMENT_MIN_SIDES, ELEMENT_MAX_SIDES);
+          editDragCursor = 'pointer';
+          markCreativeContentChanged();
+          return true;
+        }
+        if (distanceBetween(p, handles.minus) <= grab) {
+          selected.sides = clamp(selected.sides - 1, ELEMENT_MIN_SIDES, ELEMENT_MAX_SIDES);
+          editDragCursor = 'pointer';
+          markCreativeContentChanged();
+          return true;
+        }
+      }
+    }
+  }
+
+  for (let i = state.elements.length - 1; i >= 0; i -= 1) {
+    const el = state.elements[i];
+    if (el.type !== 'shape') continue;
+    if (hitTestElement(el, p.x, p.y, width, height)) {
+      selectElement(el.id);
+      editDrag = { kind: 'move', id: el.id, start: p, origin: { x: el.x, y: el.y } };
+      editDragCursor = 'grabbing';
+      return true;
+    }
+  }
+
+  if (state.selectedElementId) selectElement(null);
+  return false;
+};
+
+const updateCanvasEdit = (event) => {
+  if (!editDrag) return;
+  const el = findElement(editDrag.id);
+  if (!el) return;
+  const p = canvasPointFromEvent(event);
+  const dims = getCanvasDimensions(null);
+  const width = dims.width;
+  const height = dims.height;
+
+  if (editDrag.kind === 'move') {
+    el.x = clamp(editDrag.origin.x + (p.x - editDrag.start.x) / width, ELEMENT_POS_MIN, ELEMENT_POS_MAX);
+    el.y = clamp(editDrag.origin.y + (p.y - editDrag.start.y) / height, ELEMENT_POS_MIN, ELEMENT_POS_MAX);
+  } else if (editDrag.kind === 'rotate') {
+    const angle = Math.atan2(p.y - el.y * height, p.x - el.x * width);
+    let rotation = editDrag.startRotation + (angle - editDrag.startAngle);
+    if (event.shiftKey) rotation = Math.round(rotation / (Math.PI / 12)) * (Math.PI / 12);
+    el.rotation = rotation;
+  } else if (editDrag.kind === 'resize') {
+    const g = getElementGeometry(el, width, height);
+    const dx = p.x - g.cx;
+    const dy = p.y - g.cy;
+    const cos = Math.cos(-el.rotation);
+    const sin = Math.sin(-el.rotation);
+    const localX = dx * cos - dy * sin;
+    const localY = dx * sin + dy * cos;
+    // 角手柄双轴缩放，边手柄只改对应的一个轴
+    if (editDrag.axes !== 'y') el.rx = clamp(Math.abs(localX) / width, 0.02, 2);
+    if (editDrag.axes !== 'x') el.ry = clamp(Math.abs(localY) / height, 0.02, 2);
+  } else if (editDrag.kind === 'gradient') {
+    el[editDrag.endpoint] = {
+      x: clamp(p.x / width, GRADIENT_POS_MIN, GRADIENT_POS_MAX),
+      y: clamp(p.y / height, GRADIENT_POS_MIN, GRADIENT_POS_MAX)
+    };
+  } else if (editDrag.kind === 'gradient-mid') {
+    const p1 = { x: el.p1.x * width, y: el.p1.y * height };
+    const p2 = { x: el.p2.x * width, y: el.p2.y * height };
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
+    const lengthSq = dx * dx + dy * dy;
+    if (lengthSq > 1) {
+      const t = ((p.x - p1.x) * dx + (p.y - p1.y) * dy) / lengthSq;
+      el.mid = clamp(t, 0.05, 0.95);
+    }
+  }
+  markCreativeContentChanged();
+};
+
+const endCanvasEdit = (event) => {
+  if (editPointerId === null || event.pointerId !== editPointerId) return false;
+  editPointerId = null;
+  editDrag = null;
+  return true;
+};
+
+// 悬停光标：元素/手柄用抓取光标，缩放手柄按朝向显示横竖/对角箭头
+const getCanvasHoverCursor = (event) => {
+  if (!isCreateMode()) return '';
+  const p = canvasPointFromEvent(event);
+  const dims = getCanvasDimensions(null);
+  const width = dims.width;
+  const height = dims.height;
+  const grab = 9 / Math.max(0.05, p.scale);
+  const selected = getSelectedElement();
+
+  if (selected) {
+    if (selected.type === 'gradient') {
+      const handles = getGradientHandles(selected, width, height);
+      if (distanceBetween(p, handles.p1) <= grab
+        || distanceBetween(p, handles.p2) <= grab
+        || distanceBetween(p, handles.midPoint) <= grab) return 'grab';
+    } else {
+      const handles = getElementHandles(selected, width, height);
+      if (distanceBetween(p, handles.rotate) <= grab) return 'grab';
+      const resizeHandle = handles.handles.find((handle) => distanceBetween(p, handle) <= grab);
+      if (resizeHandle) {
+        return getResizeCursor(selected.rotation, resizeHandle.axis, resizeHandle.lx, resizeHandle.ly);
+      }
+      if (selected.shape === 'polygon'
+        && (distanceBetween(p, handles.plus) <= grab || distanceBetween(p, handles.minus) <= grab)) {
+        return 'pointer';
+      }
+    }
+  }
+
+  for (let i = state.elements.length - 1; i >= 0; i -= 1) {
+    const el = state.elements[i];
+    if (el.type === 'shape' && hitTestElement(el, p.x, p.y, width, height)) return 'grab';
+  }
+  return '';
+};
+
+// ---- 元素列表（复用素材列表弹层） ----
+const renderElementMenu = () => {
+  if (!menuList || !menuCount) return;
+  menuCount.textContent = String(state.elements.length);
+  const title = document.querySelector('[data-menu-title]');
+  if (title) title.textContent = '已放置元素';
+  const clearButton = menuFoot?.querySelector('[data-menu-clear]');
+  if (clearButton) clearButton.textContent = '清空全部';
+  menuList.innerHTML = '';
+  menuList.dataset.empty = '暂无元素';
+
+  if (state.elements.length === 0) {
+    menuFoot?.setAttribute('hidden', '');
+    return;
+  }
+  menuFoot?.removeAttribute('hidden');
+
+  const dims = getCanvasDimensions(null);
+  const dragOver = menuList.dataset.dragOver;
+  const dragOverIdx = dragOver ? Number.parseInt(dragOver, 10) : -1;
+
+  state.elements.forEach((el, idx) => {
+    const li = document.createElement('li');
+    li.className = 'popover-item' + (el.id === state.selectedElementId ? ' is-active' : '');
+    li.setAttribute('role', 'menuitem');
+    li.draggable = true;
+    li.dataset.index = String(idx);
+    if (idx === dragOverIdx) li.classList.add('is-drop-target');
+
+    const thumb = document.createElement('div');
+    thumb.className = 'popover-thumb';
+    if (el.type === 'gradient') {
+      const mid = clamp(el.mid ?? 0.5, 0.05, 0.95) * 100;
+      thumb.style.backgroundImage = `linear-gradient(90deg, ${hexToRgba(state.ink, 1)} 0%, ${hexToRgba(state.ink, 0.5)} ${mid}%, transparent 100%)`;
+      thumb.style.backgroundColor = 'transparent';
+    } else {
+      const level = Math.round(255 * (1 - clamp(el.density ?? 1, 0, 1)));
+      thumb.style.backgroundImage = 'none';
+      thumb.style.backgroundColor = `rgb(${level}, ${level}, ${level})`;
+    }
+
+    const meta = document.createElement('div');
+    meta.className = 'popover-meta';
+    const name = document.createElement('span');
+    name.className = 'popover-name';
+    name.textContent = el.name;
+    const sub = document.createElement('span');
+    sub.className = 'popover-sub';
+    const kindTag = document.createElement('span');
+    kindTag.className = 'popover-kind popover-kind--image';
+    kindTag.textContent = el.type === 'gradient' ? '渐变' : (SHAPE_NAMES[el.shape] || '形状');
+    const dimSpan = document.createElement('span');
+    dimSpan.className = 'popover-dims';
+    dimSpan.textContent = el.type === 'gradient'
+      ? '全画布'
+      : `${Math.round(el.rx * dims.width * 2)}×${Math.round(el.ry * dims.height * 2)}`;
+    sub.append(kindTag, dimSpan);
+    meta.append(name, sub);
+
+    const handle = document.createElement('button');
+    handle.type = 'button';
+    handle.className = 'popover-delete-btn';
+    handle.setAttribute('aria-label', `删除 ${el.name}`);
+    handle.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><path d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21q.512.078 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48 48 0 0 0-3.478-.397m-12 .562q.51-.088 1.022-.165m0 0a48 48 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a52 52 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a49 49 0 0 0-7.5 0"/></svg>';
+    handle.addEventListener('click', (event) => {
+      event.stopPropagation();
+      event.preventDefault();
+      const at = state.elements.indexOf(el);
+      if (at === -1) return;
+      state.elements.splice(at, 1);
+      if (state.selectedElementId === el.id) state.selectedElementId = null;
+      markCreativeContentChanged();
+      renderMenu();
+    });
+
+    li.append(thumb, meta, handle);
+    li.addEventListener('click', () => {
+      selectElement(el.id);
+      closeMenu();
+    });
+
+    li.addEventListener('dragstart', (event) => {
+      li.classList.add('is-dragging');
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', String(idx));
+    });
+    li.addEventListener('dragend', () => {
+      li.classList.remove('is-dragging');
+      menuList.dataset.dragOver = '';
+      menuList.querySelectorAll('.popover-item').forEach((item) => item.classList.remove('is-drop-target'));
+    });
+    li.addEventListener('dragover', (event) => {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      if (menuList.dataset.dragOver !== String(idx)) {
+        menuList.dataset.dragOver = String(idx);
+        menuList.querySelectorAll('.popover-item').forEach((item, i) => item.classList.toggle('is-drop-target', i === idx));
+      }
+    });
+    li.addEventListener('drop', (event) => {
+      event.preventDefault();
+      const fromIdx = Number.parseInt(event.dataTransfer.getData('text/plain'), 10);
+      if (Number.isNaN(fromIdx) || fromIdx === idx) return;
+      const [moved] = state.elements.splice(fromIdx, 1);
+      state.elements.splice(idx, 0, moved);
+      normalizeElementOrder();
+      markCreativeContentChanged();
+    });
+
+    menuList.appendChild(li);
+  });
+};
+
+// ---- 模式切换 ----
+const syncCanvasSizeInputs = () => {
+  document.querySelectorAll('[data-canvas-size]').forEach((input) => {
+    input.value = String(input.dataset.canvasSize === 'w' ? state.canvasW : state.canvasH);
+  });
+};
+
+const syncCreateColorInputs = () => {
+  document.querySelectorAll('[data-create-color]').forEach((input) => {
+    input.value = input.dataset.createColor === 'ink' ? state.ink : state.paper;
+  });
+};
+
+const syncModeUi = () => {
+  const create = isCreateMode();
+  document.body.classList.toggle('mode-create', create);
+  document.body.classList.toggle('mode-image', !create);
+
+  document.querySelectorAll('[data-mode-switch]').forEach((btn) => {
+    const active = btn.dataset.modeSwitch === state.mode;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+
+  const tabsBar = document.querySelector('.panel-tabs');
+  if (tabsBar) tabsBar.style.display = (!create && state.experimental) ? '' : 'none';
+  if (create) switchPanelTab('static');
+  if (canvas) {
+    canvas.setAttribute('aria-label', create ? '创造模式的点阵半调画布' : '导入图像转换后的点阵半调预览');
+  }
+
+  updateSwatchAvailability();
+  setPanelDisabled(!create && state.sources.length === 0);
+  syncCreateColorInputs();
+};
+
+const applyMode = (mode) => {
+  state.mode = mode;
+  state.activeIndex = 0;
+  state.selectedElementId = null;
+  state.playing = false;
+  state.exportStatus = '';
+  setMediaPlayback(false);
+  if (mode === 'image') {
+    state.creativeCanvas = null;
+    state.creativeCanvasSig = '';
+  }
+
+  if (mode === 'create') {
+    // 创造模式固定纯色，且不提供反相
+    if (state.colorMode === 'gradient') state.colorMode = 'pure';
+    state.invert = false;
+  }
+  colorModeButtons.forEach((btn) => btn.classList.toggle('is-active', btn.dataset.colorMode === state.colorMode));
+
+  invalidatePointSets();
+  syncModeUi();
+  window._syncControlsFromState?.();
+  syncCanvasSizeInputs();
+  syncCreateColorInputs();
+  resetView();
+  updatePlayButton();
+  updateElementPanel();
+  updateOverlay();
+  renderMenu();
+  render();
+};
+
+const switchMode = async (mode) => {
+  if (mode === state.mode) return;
+  const dirty = isCreateMode() ? state.elements.length > 0 : state.sources.length > 0;
+  if (dirty) {
+    const ok = await showConfirm('切换模式后，当前画布的内容会被清空，确定切换吗？', {
+      title: '切换模式',
+      danger: true
+    });
+    if (!ok) {
+      syncModeUi();
+      return;
+    }
+    if (isCreateMode()) {
+      state.elements = [];
+      state.selectedElementId = null;
+      state.creativeRevision += 1;
+      state.creativeCanvas = null;
+      state.creativeCanvasSig = '';
+    } else {
+      setMediaPlayback(false);
+      clearObjectUrls();
+      state.sources = [];
+      state.playing = false;
+    }
+    state.pointSets = [];
+    state.pointSetSignature = '';
+  }
+  applyMode(mode);
+};
+
 // ==================== 动态素材检测与媒体控制 ====================
 const isDynamicSource = (item) => item?.dynamic === true;
 // 当前正在预览的素材是否是视频/GIF；只有它需要逐帧重绘
@@ -558,6 +1536,14 @@ const removeSource = (idx) => {
 // 素材列表弹层渲染（含缩略图、拖拽排序、删除按钮）
 const renderMenu = () => {
   if (!menuList || !menuCount) return;
+  if (isCreateMode()) {
+    renderElementMenu();
+    return;
+  }
+  const title = document.querySelector('[data-menu-title]');
+  if (title) title.textContent = '已加载素材';
+  const clearButton = menuFoot?.querySelector('[data-menu-clear]');
+  if (clearButton) clearButton.textContent = '清空全部';
   const count = state.sources.length;
   menuCount.textContent = String(count);
 
@@ -810,7 +1796,7 @@ const showConfirm = (message, opts = {}) => new Promise((resolve) => {
   cancel.addEventListener('click', () => cleanup(false));
 });
 
-const APP_VERSION = 'build 4500';
+const APP_VERSION = 'build 4541';
 
 // 关于对话框
 const showAbout = () => {
@@ -875,6 +1861,12 @@ const resetStaticParams = () => {
   state.canvasBase = 'width';
   state.canvasRes = 1000;
   state.canvasPadding = false;
+  if (isCreateMode()) {
+    state.canvasW = 1000;
+    state.canvasH = 1000;
+    state.creativeRevision += 1;
+    state.creativeCanvasSig = '';
+  }
   window._syncControlsFromState?.();
   invalidatePointSets();
   window._scheduleRender?.();
@@ -912,7 +1904,7 @@ const setExperimentalEnabled = (enabled) => {
   state.experimental = enabled;
   saveSettingsToStorage();
   const tabsBar = document.querySelector('.panel-tabs');
-  if (tabsBar) tabsBar.style.display = enabled ? '' : 'none';
+  if (tabsBar) tabsBar.style.display = (enabled && !isCreateMode()) ? '' : 'none';
   if (!enabled) switchPanelTab('static');
 };
 
@@ -1056,6 +2048,7 @@ const getFit = (source, width, height) => {
 // ==================== 点集签名 ====================
 // 用于检测参数是否变化：相同签名时可复用上一次的点集，避免重算
 const getPointSetSignature = (width, height, offsetX = 0, offsetY = 0) => [
+  state.mode,
   width,
   height,
   offsetX,
@@ -1067,6 +2060,9 @@ const getPointSetSignature = (width, height, offsetX = 0, offsetY = 0) => [
   state.detail,
   state.highlightDetail,
   state.invert,
+  state.paper,
+  state.transparent,
+  state.mode === 'create' ? state.creativeRevision : '',
   state.sources.map((item) => item.name).join('|')
 ].join(':');
 
@@ -1097,10 +2093,23 @@ const buildPointSet = (source, width, height, offsetX = 0, offsetY = 0) => {
   const rotRad = state.rotation * Math.PI / 180;
   const cosR = Math.cos(rotRad);
   const sinR = Math.sin(rotRad);
+  // 旋转后的点阵要覆盖整块画布：把循环范围扩到画布矩形在未旋转坐标系里的包围盒，
+  // 否则旋转后四角会出现空白（点阵只覆盖了“初始角度下的画布”这块旋转矩形）
+  const absCos = Math.abs(cosR);
+  const absSin = Math.abs(sinR);
+  const extraX = Math.max(0, (width * absCos + height * absSin - width) / 2);
+  const extraY = Math.max(0, (width * absSin + height * absCos - height) / 2);
+  const marginX = Math.ceil(extraX / step) + 1;
+  const marginY = Math.ceil(extraY / step) + 1;
+  const cullMargin = step * 2;
+  const startColumn = -marginX;
+  const endColumn = columns + marginX - 1;
+  const startRow = -marginY;
+  const endRow = rows + marginY - 1;
 
   // 4) 遍历每个网格格点
-  for (let row = -1; row <= rows; row += 1) {
-    for (let column = -1; column <= columns; column += 1) {
+  for (let row = startRow; row <= endRow; row += 1) {
+    for (let column = startColumn; column <= endColumn; column += 1) {
       const gx = column * step + step * 0.5;
       const gy = row * step + step * 0.5;
 
@@ -1112,6 +2121,8 @@ const buildPointSet = (source, width, height, offsetX = 0, offsetY = 0) => {
         const dy = gy - centerY;
         ox = dx * cosR - dy * sinR + centerX;
         oy = dx * sinR + dy * cosR + centerY;
+        // 旋转到离画布很远处的点会被画布裁掉，提前跳过
+        if (ox < -cullMargin || ox > width + cullMargin || oy < -cullMargin || oy > height + cullMargin) continue;
       }
 
       // 采样原图像素
@@ -1162,6 +2173,14 @@ const buildPointSet = (source, width, height, offsetX = 0, offsetY = 0) => {
 // 构建当前所有素材的点集（视频/GIF 每帧重建，静态素材签名缓存）
 const rebuildPointSets = (width, height, offsetX = 0, offsetY = 0) => {
   const signature = getPointSetSignature(width, height, offsetX, offsetY);
+  if (isCreateMode()) {
+    if (state.pointSetSignature === signature && state.pointSets.length === 1) return;
+    const composed = getCreativeCanvas(width, height);
+    state.pointSets = [buildPointSet(composed, width, height, 0, 0)];
+    state.pointSetSignature = signature;
+    return;
+  }
+
   const needsFullRebuild = state.pointSetSignature !== signature
     || state.pointSets.length !== state.sources.length;
   if (!needsFullRebuild && !isActiveDynamic()) return;
@@ -1345,14 +2364,16 @@ const drawPointSet = (points, paper, ink, colourCtx) => {
 // ==================== 视图控制 ====================
 const applyView = () => {
   if (!canvas) return;
+  const transform = `translate(${state.viewX}px, ${state.viewY}px) scale(${state.viewScale})`;
   canvas.style.transformOrigin = '0 0';
-  canvas.style.transform = `translate(${state.viewX}px, ${state.viewY}px) scale(${state.viewScale})`;
+  canvas.style.transform = transform;
   const renderScale = state.vectorZoom ? state.viewScale : 1;
   if (state.canvasScale !== renderScale) {
     state.canvasScale = renderScale;
     render();
   }
   updateStatusbar();
+  updateOverlay();
 };
 
 const updateStatusbar = () => {
@@ -1398,6 +2419,7 @@ const resetView = () => {
 
 // 渲染签名：决定是否需要重新绘制（命中缓存则直接贴回）
 const buildRenderSignature = (width, height, ratio) => [
+  state.mode,
   width, height, ratio.toFixed(5),
   state.activeIndex,
   state.shape, state.colorMode,
@@ -1405,12 +2427,18 @@ const buildRenderSignature = (width, height, ratio) => [
   state.detail, state.highlightDetail, state.invert,
   state.paper, state.ink, state.shadowInk, state.midInk, state.highlightInk,
   state.allowTransparency, state.texture, state.transparent,
+  state.mode === 'create' ? state.creativeRevision : '',
   state.sources.map((s) => s.name).join('|')
 ].join(':');
 
 const SHAPE_LABELS = { dot: '圆点', cross: '叉号', square: '方块', slash: '斜线', plus: '加号', triangle: '三角形' };
 
 const buildRenderCaption = () => {
+  if (isCreateMode()) {
+    const dims = getCanvasDimensions(null);
+    const points = state.pointSets[0]?.length || 0;
+    return `创造 ${dims.width}×${dims.height} / ${state.elements.length} 元素 / ${points} 粒`;
+  }
   const name = state.sources[state.activeIndex]?.name || '素材';
   const activePoints = state.pointSets[state.activeIndex]?.length || 0;
   const mediaMode = isActiveDynamic() ? '动态' : '静态';
@@ -1421,7 +2449,8 @@ const buildRenderCaption = () => {
 // ==================== 主渲染函数 ====================
 const render = () => {
   if (!canvas || !context) return;
-  const hasSources = state.sources.length > 0;
+  const createMode = isCreateMode();
+  const hasSources = createMode || state.sources.length > 0;
   canvas.classList.toggle('is-hidden', !hasSources);
   if (zoomLabel) zoomLabel.parentElement?.classList.toggle('is-hidden', !hasSources);
   if (sizeLabel) sizeLabel.parentElement?.classList.toggle('is-hidden', !hasSources);
@@ -1429,11 +2458,12 @@ const render = () => {
     state.pointSets = [];
     state.pointSetSignature = '';
     clearCanvas();
+    updateOverlay();
     setCaption('导入素材来开始');
     return;
   }
 
-  const activeSource = state.sources[state.activeIndex]?.source || state.sources[0]?.source;
+  const activeSource = createMode ? null : (state.sources[state.activeIndex]?.source || state.sources[0]?.source);
   const dims = getCanvasDimensions(activeSource);
   const width = dims.width;
   const height = dims.height;
@@ -1446,6 +2476,7 @@ const render = () => {
   const sizeChanged = canvas.style.width !== `${width}px` || canvas.style.height !== `${height}px`;
   if (canvas.style.width !== `${width}px`) canvas.style.width = `${width}px`;
   if (canvas.style.height !== `${height}px`) canvas.style.height = `${height}px`;
+  if (createMode) ensureOverlayViewport();
 
   if (sizeChanged) resetView();
 
@@ -1770,6 +2801,7 @@ const setButtonBusy = (button, busy, label = '') => {
 
 // 导出文件名：取当前素材名去掉扩展名
 const getExportBaseName = () => {
+  if (isCreateMode()) return 'create';
   const src = state.sources[state.activeIndex];
   const name = src?.name || 'halftone';
   return name.replace(/\.[^.]+$/, '');
@@ -2091,7 +3123,7 @@ const collectSvgMarks = (paper, ink, colourCtx) => {
 
 // 组装完整的 SVG 文件字符串并触发下载
 const exportSvg = () => {
-  if (state.sources.length === 0) {
+  if (!isCreateMode() && state.sources.length === 0) {
     setExportStatus('请先上传或加载素材后再导出 SVG。');
     clearExportStatusSoon();
     return;
@@ -2214,6 +3246,12 @@ if (canvas && context) {
 
   const canvasWrap = canvas.parentElement;
 
+  // overlay 跟随预览区尺寸变化（面板折叠、窗口缩放等）
+  if (typeof ResizeObserver !== 'undefined') {
+    const overlayObserver = new ResizeObserver(() => updateOverlay());
+    overlayObserver.observe(canvasWrap);
+  }
+
   // 面板折叠切换（html.panel-collapsed 由 CSS 处理宽/高折叠）
   if (panelToggle) {
     const isMobile = () => window.matchMedia('(max-width: 640px)').matches;
@@ -2281,12 +3319,27 @@ if (canvas && context) {
   let pinchStartViewY = 0;
 
   canvasWrap.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    // 创造模式：先尝试选中/拖拽元素或手柄，没命中再走平移
+    if (isCreateMode() && editPointerId === null && beginCanvasEdit(event)) {
+      editPointerId = event.pointerId;
+      canvasWrap.setPointerCapture(event.pointerId);
+      canvasWrap.style.cursor = editDragCursor;
+      return;
+    }
     canvasWrap.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     canvasWrap.style.cursor = 'grabbing';
   });
 
   canvasWrap.addEventListener('pointermove', (event) => {
+    if (editPointerId !== null && event.pointerId === editPointerId) {
+      updateCanvasEdit(event);
+      return;
+    }
+    if (pointers.size === 0 && editPointerId === null && isCreateMode()) {
+      canvasWrap.style.cursor = getCanvasHoverCursor(event);
+    }
     if (!pointers.has(event.pointerId)) return;
 
     const prev = pointers.get(event.pointerId);
@@ -2353,10 +3406,11 @@ if (canvas && context) {
   });
 
   const endPointer = (event) => {
+    endCanvasEdit(event);
     pointers.delete(event.pointerId);
     if (pointers.size === 0) {
       gestureMode = null;
-      canvasWrap.style.cursor = '';
+      canvasWrap.style.cursor = isCreateMode() ? getCanvasHoverCursor(event) : '';
     } else if (pointers.size === 1) {
       // 双指松手变单指：重置为平移起点，避免跳变
       const [p] = pointers.values();
@@ -2514,6 +3568,24 @@ if (canvas && context) {
   });
   document.querySelector('[data-menu-close]')?.addEventListener('click', closeMenu);
   document.querySelector('[data-menu-clear]')?.addEventListener('click', async () => {
+    if (isCreateMode()) {
+      if (state.elements.length === 0) return;
+      const ok = await showConfirm('确定要清空全部元素吗？此操作不可撤销。', { title: '清空全部元素', danger: true });
+      if (!ok) return;
+      state.elements = [];
+      state.selectedElementId = null;
+      state.creativeRevision += 1;
+      state.creativeCanvas = null;
+      state.creativeCanvasSig = '';
+      state.pointSets = [];
+      state.pointSetSignature = '';
+      state.exportStatus = '';
+      markCreativeContentChanged();
+      renderMenu();
+      render();
+      closeMenu();
+      return;
+    }
     const ok = await showConfirm('确定要清空全部素材吗？此操作不可撤销。', { title: '清空全部素材', danger: true });
     if (!ok) return;
     // 先停播放再清素材，否则视频元素会带着播放状态被直接移除
@@ -2589,6 +3661,96 @@ if (canvas && context) {
     showSettings();
   });
 
+  // 添加元素菜单（创造模式）
+  const addPopover = document.querySelector('[data-add-popover]');
+  const addToggle = document.querySelector('[data-add-toggle]');
+  const addController = createPopover(addPopover, addToggle);
+  const openAddMenu = () => {
+    if (!addPopover || !addToggle) return;
+    showPopoverBackdrop();
+    addController.open();
+  };
+  const closeAddMenu = () => {
+    if (!addPopover || !addToggle) return;
+    hidePopoverBackdrop();
+    addController.close();
+  };
+  const toggleAddMenu = () => {
+    if (!addPopover) return;
+    if (addPopover.hasAttribute('hidden')) openAddMenu();
+    else closeAddMenu();
+  };
+  addToggle?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (menuPopover && !menuPopover.hasAttribute('hidden')) closeMenu();
+    if (exportPopover && !exportPopover.hasAttribute('hidden')) closeExportMenu();
+    if (utilMenuPopover && !utilMenuPopover.hasAttribute('hidden')) closeUtilMenu();
+    toggleAddMenu();
+  });
+  document.querySelectorAll('[data-add]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      closeAddMenu();
+      addElement(btn.dataset.add);
+    });
+  });
+
+  // 模式切换（图像 / 创造）
+  document.querySelectorAll('[data-mode-switch]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      void switchMode(btn.dataset.modeSwitch);
+    });
+  });
+
+  // 元素属性
+  document.querySelector('[data-el-density]')?.addEventListener('input', (e) => {
+    const el = getSelectedElement();
+    if (!el || el.type !== 'shape') return;
+    el.density = clamp(Number(e.target.value) || 0, 0, 1);
+    markCreativeContentChanged();
+  });
+  document.querySelector('[data-el-mid]')?.addEventListener('input', (e) => {
+    const el = getSelectedElement();
+    if (!el || el.type !== 'gradient') return;
+    el.mid = clamp(Number(e.target.value) || 0.5, 0.05, 0.95);
+    markCreativeContentChanged();
+  });
+  document.querySelector('[data-el-softness]')?.addEventListener('input', (e) => {
+    const el = getSelectedElement();
+    if (!el || el.type !== 'shape') return;
+    el.softness = clamp(Number(e.target.value) || 0, 0, 1);
+    markCreativeContentChanged();
+  });
+  document.querySelector('[data-el-sides]')?.addEventListener('input', (e) => {
+    const el = getSelectedElement();
+    if (!el || el.shape !== 'polygon') return;
+    el.sides = clamp(Math.round(Number(e.target.value) || ELEMENT_MIN_SIDES), ELEMENT_MIN_SIDES, ELEMENT_MAX_SIDES);
+    markCreativeContentChanged();
+  });
+  document.querySelector('[data-el-delete]')?.addEventListener('click', deleteSelectedElement);
+
+  // 创造模式的画布颜色
+  document.querySelectorAll('[data-create-color]').forEach((input) => {
+    input.addEventListener('input', (e) => {
+      if (input.dataset.createColor === 'ink') state.ink = e.target.value;
+      else state.paper = e.target.value;
+      invalidatePointSets();
+      window._scheduleRender?.();
+    });
+  });
+
+  // 创造模式的画布尺寸
+  document.querySelectorAll('[data-canvas-size]').forEach((input) => {
+    input.addEventListener('change', () => {
+      const value = clamp(Math.round(Number(input.value) || 1000), ELEMENT_MIN_SIZE, ELEMENT_MAX_SIZE);
+      if (input.dataset.canvasSize === 'w') state.canvasW = value;
+      else state.canvasH = value;
+      input.value = String(value);
+      invalidatePointSets();
+      resetView();
+      window._scheduleRender?.();
+    });
+  });
+
   // 全局点击/Esc：点击外部或按 Esc 关闭所有弹层
   document.addEventListener('click', (e) => {
     if (menuPopover && !menuPopover.hasAttribute('hidden') && !menuPopover.contains(e.target) && !menuToggle?.contains(e.target)) {
@@ -2600,12 +3762,25 @@ if (canvas && context) {
     if (utilMenuPopover && !utilMenuPopover.hasAttribute('hidden') && !utilMenuPopover.contains(e.target) && !utilMenuToggle?.contains(e.target)) {
       closeUtilMenu();
     }
+    if (addPopover && !addPopover.hasAttribute('hidden') && !addPopover.contains(e.target) && !addToggle?.contains(e.target)) {
+      closeAddMenu();
+    }
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (menuPopover && !menuPopover.hasAttribute('hidden')) closeMenu();
       if (exportPopover && !exportPopover.hasAttribute('hidden')) closeExportMenu();
       if (utilMenuPopover && !utilMenuPopover.hasAttribute('hidden')) closeUtilMenu();
+      if (addPopover && !addPopover.hasAttribute('hidden')) closeAddMenu();
+      if (isCreateMode() && state.selectedElementId) selectElement(null);
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && isCreateMode()) {
+      const tag = document.activeElement?.tagName;
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if (!typing && !document.querySelector('.confirm-overlay') && state.selectedElementId) {
+        e.preventDefault();
+        deleteSelectedElement();
+      }
     }
   });
 
@@ -2630,7 +3805,7 @@ if (canvas && context) {
 
   // PNG 导出：直接用 canvas.toDataURL，最简单
   downloadPngButton?.addEventListener('click', () => {
-    if (state.sources.length === 0) {
+    if (!isCreateMode() && state.sources.length === 0) {
       setExportStatus('请先上传或加载素材后再导出。');
       clearExportStatusSoon();
       return;
@@ -2671,6 +3846,8 @@ if (canvas && context) {
     });
     [[shapeButtons, 'shape', 'shape'], [colorModeButtons, 'colorMode', 'colorMode'], [canvasBaseButtons, 'canvasBase', 'canvasBase']]
       .forEach(([btns, dk, sk]) => btns.forEach((btn) => btn.classList.toggle('is-active', btn.dataset[dk] === state[sk])));
+    syncCanvasSizeInputs();
+    syncCreateColorInputs();
     updateSwatchAvailability();
   };
 
@@ -2678,11 +3855,12 @@ if (canvas && context) {
 
   // 重置参数按钮
   document.querySelector('[data-reset-params]')?.addEventListener('click', async () => {
-    const activeTab = document.querySelector('.panel-tab.is-active')?.dataset.panelTab || 'static';
-    const ok = await showConfirm('确定要重置本页参数吗？素材不会被清空。', { title: '重置参数', danger: true });
+    const message = isCreateMode()
+      ? '确定要重置参数吗？已放置的元素不会被清空。'
+      : '确定要重置本页参数吗？素材不会被清空。';
+    const ok = await showConfirm(message, { title: '重置参数', danger: true });
     if (!ok) return;
-    if (activeTab === 'dynamic') resetDynamicParams();
-    else resetStaticParams();
+    resetStaticParams();
   });
 
   // 窗口 resize 自动重新 fit
@@ -2694,12 +3872,12 @@ if (canvas && context) {
   }, { passive: true });
 
   window.hfSwitchPanelTab = switchPanelTab;
-  if (!state.experimental) {
-    const tabsBar = document.querySelector('.panel-tabs');
-    if (tabsBar) tabsBar.style.display = 'none';
-  }
 
   applySliderAntiMistouch();
+  syncModeUi();
+  syncCanvasSizeInputs();
+  updateElementPanel();
+  updateOverlay();
 
   // 最后：加载默认示例素材（内嵌的默认图 / 演示图）
   if (state.loadDemoOnStart) {

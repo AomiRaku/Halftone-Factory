@@ -19,7 +19,7 @@
 
 const CACHE_PREFIX = 'halftone-factory-';
 // 需要让所有客户端强制重新下载全部资源时，把版本号往上加一位即可
-const CACHE_NAME = CACHE_PREFIX + 'v5';
+const CACHE_NAME = CACHE_PREFIX + 'v7';
 
 const PRECACHE_URLS = [
   './',

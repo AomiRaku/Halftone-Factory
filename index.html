@@ -39,12 +39,31 @@
               <span class="brand-en">Halftone Factory</span>
             </div>
           </div>
+          <div class="segmented segmented-two mode-switch" role="tablist" aria-label="模式">
+            <button type="button" class="is-active" data-mode-switch="image" role="tab" aria-selected="true">图像</button>
+            <button type="button" data-mode-switch="create" role="tab" aria-selected="false">创造</button>
+          </div>
           <div class="topbar-divider"></div>
           <label class="btn btn-primary btn-upload btn-upload--desktop">
             <input type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/tiff,image/svg+xml" multiple data-file-input>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m11 11.85l-1.875 1.875q-.3.3-.712.288T7.7 13.7q-.275-.3-.288-.7t.288-.7l3.6-3.6q.15-.15.325-.212T12 8.425t.375.063t.325.212l3.6 3.6q.3.3.288.7t-.288.7q-.3.3-.712.313t-.713-.288L13 11.85V19q0 .425-.288.713T12 20t-.712-.288T11 19zM4 8V6q0-.825.588-1.412T6 4h12q.825 0 1.413.588T20 6v2q0 .425-.288.713T19 9t-.712-.288T18 8V6H6v2q0 .425-.288.713T5 9t-.712-.288T4 8"/></svg>
             <span>导入图像</span>
           </label>
+          <div class="menu-wrap add-element-wrap">
+            <button type="button" class="btn btn-primary" data-add-toggle aria-haspopup="true" aria-expanded="false">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M11 13H5v-2h6V5h2v6h6v2h-6v6h-2z"/></svg>
+              <span>添加元素</span>
+              <svg class="chev-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="4,6 8,10 12,6"/></svg>
+            </button>
+            <div class="menu-popover add-popover" data-add-popover role="menu" hidden>
+              <ul class="popover-list">
+                <li><button type="button" class="menu-item" role="menuitem" data-add="gradient">整体线性渐变</button></li>
+                <li><button type="button" class="menu-item" role="menuitem" data-add="circle">圆形</button></li>
+                <li><button type="button" class="menu-item" role="menuitem" data-add="square">方形</button></li>
+                <li><button type="button" class="menu-item" role="menuitem" data-add="polygon">多边形</button></li>
+              </ul>
+            </div>
+          </div>
           <div class="menu-wrap">
             <button type="button" class="btn btn-ghost btn-menu" data-menu-toggle aria-haspopup="true" aria-expanded="false" title="素材列表">
               <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><path fill-rule="evenodd" d="M2 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zm10.5 5.707a.5.5 0 0 0-.146-.353l-1-1a.5.5 0 0 0-.708 0L9.354 9.646a.5.5 0 0 1-.708 0L6.354 7.354a.5.5 0 0 0-.708 0l-2 2a.5.5 0 0 0-.146.353V12a.5.5 0 0 0 .5.5h8a.5.5 0 0 0 .5-.5zM12 5a1 1 0 1 1-2 0a1 1 0 0 1 2 0" clip-rule="evenodd"/></svg>
@@ -52,7 +71,7 @@
             </button>
             <div class="menu-popover" data-menu-popover role="menu" hidden>
               <header class="popover-head">
-                <span>已加载素材</span>
+                <span data-menu-title>已加载素材</span>
                 <button type="button" class="popover-close" data-menu-close aria-label="关闭">✕</button>
               </header>
               <ul class="popover-list" data-menu-list></ul>
@@ -118,7 +137,54 @@
             <svg width="13" height="13" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625zM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5m0 9a1 1 0 1 0 0-2a1 1 0 0 0 0 2" clip-rule="evenodd"/></svg>
             <span>动态相关功能仍在实验阶段，功能不完善，并且可能包含性能问题和效果问题。目前仅作为实验性功能。</span>
           </div>
-          <section class="panel-section" data-tab="static" aria-label="色彩">
+          <section class="panel-section" data-tab="static" data-mode-panel="create" aria-label="元素">
+            <header class="section-header">
+              <div class="section-header-left">
+                <span class="section-label">元素</span>
+                <span class="section-hint">element</span>
+              </div>
+            </header>
+            <div class="panel-body">
+              <p class="element-empty" data-element-empty>在画布中点击元素，或从「已放置元素」里选择。</p>
+              <div data-element-props hidden>
+                <div class="panel-row">
+                  <span class="row-label">类型</span>
+                  <span class="element-type" data-element-type>—</span>
+                </div>
+                <div class="slider-row" data-el-row="density">
+                  <div class="slider-head">
+                    <span>浓度</span>
+                    <output data-el-density-out>100%</output>
+                  </div>
+                  <input type="range" min="0" max="1" step="0.01" value="1" data-el-density aria-label="元素浓度">
+                </div>
+                <div class="slider-row" data-el-row="softness">
+                  <div class="slider-head">
+                    <span>柔边度</span>
+                    <output data-el-softness-out>0.00</output>
+                  </div>
+                  <input type="range" min="0" max="1" step="0.02" value="0" data-el-softness aria-label="柔边度">
+                </div>
+                <div class="slider-row" data-el-row="sides">
+                  <div class="slider-head">
+                    <span>边数</span>
+                    <output data-el-sides-out>6</output>
+                  </div>
+                  <input type="range" min="3" max="12" step="1" value="6" data-el-sides aria-label="多边形边数">
+                </div>
+                <div class="slider-row" data-el-row="mid">
+                  <div class="slider-head">
+                    <span>渐变中点</span>
+                    <output data-el-mid-out>50%</output>
+                  </div>
+                  <input type="range" min="0.05" max="0.95" step="0.01" value="0.5" data-el-mid aria-label="渐变中点位置">
+                </div>
+                <button type="button" class="btn btn-ghost btn-full btn-delete-element" data-el-delete>删除元素</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel-section" data-tab="static" data-mode-panel="image" aria-label="色彩">
             <header class="section-header">
               <div class="section-header-left">
                 <span class="section-label">色彩</span>
@@ -178,22 +244,48 @@
               </div>
             </header>
             <div class="panel-body">
-              <div class="panel-row">
-                <span class="row-label">基准边</span>
-                <div class="segmented segmented-two">
-                  <button type="button" class="is-active" data-canvas-base="width" aria-label="以宽度为基准" title="以宽度为基准">宽度</button>
-                  <button type="button" data-canvas-base="height" aria-label="以高度为基准" title="以高度为基准">高度</button>
+              <div data-mode-panel="image">
+                <div class="panel-row">
+                  <span class="row-label">基准边</span>
+                  <div class="segmented segmented-two">
+                    <button type="button" class="is-active" data-canvas-base="width" aria-label="以宽度为基准" title="以宽度为基准">宽度</button>
+                    <button type="button" data-canvas-base="height" aria-label="以高度为基准" title="以高度为基准">高度</button>
+                  </div>
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <span>基准分辨率</span>
+                    <output data-output="canvasRes">1000</output>
+                  </div>
+                  <input type="range" min="100" max="2000" step="100" value="1000" data-control="canvasRes" aria-label="基准分辨率">
                 </div>
               </div>
-              <div class="slider-row">
-                <div class="slider-head">
-                  <span>基准分辨率</span>
-                  <output data-output="canvasRes">1000</output>
+              <div class="canvas-size" data-mode-panel="create">
+                <label class="num-row">
+                  <span class="row-label">宽度</span>
+                  <span class="num-field">
+                    <input type="number" min="100" max="3000" step="10" value="1000" data-canvas-size="w" aria-label="画布宽度">
+                    <span class="num-unit">px</span>
+                  </span>
+                </label>
+                <label class="num-row">
+                  <span class="row-label">高度</span>
+                  <span class="num-field">
+                    <input type="number" min="100" max="3000" step="10" value="1000" data-canvas-size="h" aria-label="画布高度">
+                    <span class="num-unit">px</span>
+                  </span>
+                </label>
+                <div class="element-color-row">
+                  <span class="row-label">颜色</span>
+                  <span class="swatch-box"><input type="color" value="#7c4c09" data-create-color="ink" aria-label="网点颜色"></span>
                 </div>
-                <input type="range" min="100" max="2000" step="100" value="1000" data-control="canvasRes" aria-label="基准分辨率">
+                <div class="element-color-row">
+                  <span class="row-label">背景</span>
+                  <span class="swatch-box"><input type="color" value="#f7f3ec" data-create-color="paper" aria-label="画布背景色"></span>
+                </div>
               </div>
               <div class="toggle-group">
-                <div class="panel-row panel-row-inline">
+                <div class="panel-row panel-row-inline" data-mode-panel="image">
                   <span class="row-label">留出边距</span>
                   <label class="toggle toggle-compact">
                     <input type="checkbox" data-control="canvasPadding" aria-label="留出边距">
@@ -360,7 +452,7 @@
                     <span class="toggle-track"><span class="toggle-thumb"></span></span>
                   </label>
                 </div>
-                <div class="panel-row panel-row-inline">
+                <div class="panel-row panel-row-inline" data-mode-panel="image">
                   <span class="row-label">反相</span>
                   <label class="toggle toggle-compact">
                     <input type="checkbox" data-control="invert" aria-label="反相">
@@ -411,6 +503,7 @@
           </div>
           <figure class="canvas-wrap">
             <canvas data-canvas role="img" aria-label="导入图像转换后的点阵半调预览"></canvas>
+            <canvas data-overlay class="canvas-overlay" aria-hidden="true"></canvas>
           </figure>
           <footer class="canvas-footer">
             <span>滚轮缩放 拖拽平移 双击还原</span>
