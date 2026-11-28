@@ -3,18 +3,19 @@
 <img width="128" alt="HF-Logo" src="https://github.com/user-attachments/assets/9014a970-5bf0-4af3-b116-95fd1936bc14" />
 
 # 半调工厂 Halftone Factory
-### 半调网点图像生成器
+### 分支：Morph-Last-Version
 
 Made with ❤️ by [羽梦千景 Raku Inkyetta](https://github.com/AomiRaku)
 
 </div>
 
-## 快速开始
+## 分支说明
 
-#### ⭐方法 1 ：直接访问 [此处](https://aomiraku.github.io/Halftone-Factory/) 开始。这是该项目的 Github Pages，始终保持最新。所有数据不会上传，都在本地处理。
+**分支版本：Build 4323**
 
-####  方法 2 ：下载源码到本地并解压，直接用浏览器打开 `index.html` ，或启动静态服务器。
+此为最后一个支持转场（morph）的版本留档，不再维护。
 
+如需使用，请下载源码本地打开 `index.html` 。
 
 ## 功能
 
@@ -39,9 +40,9 @@ Made with ❤️ by [羽梦千景 Raku Inkyetta](https://github.com/AomiRaku)
 
 ## 实验性功能
 
-- 导入动态视频、GIF **（计划移除）**
-- 多素材转场：消隐 (dissolve) 和 点云重组 (point-path)**（计划移除）**
-- WebM 和 GIF 动态导出 **（计划移除，后期将随其他功能回归）**
+- 导入动态视频、GIF
+- 多素材转场：消隐 (dissolve) 和 点云重组 (point-path)**
+- WebM 和 GIF 动态导出
 
 ## 其他
 
