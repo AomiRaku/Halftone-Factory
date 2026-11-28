@@ -1,3 +1,10 @@
+
+> [!WARNING]
+> 
+> 这是一个特定的 **旧版本** 分支，已经不再维护。
+> 
+> 如果你在寻找最新版本，请 [点击此处](https://github.com/AomiRaku/Halftone-Factory) 跳转仓库主页。
+
 <div align="center">
 
 <img width="128" alt="HF-Logo" src="https://github.com/user-attachments/assets/9014a970-5bf0-4af3-b116-95fd1936bc14" />
@@ -13,9 +20,9 @@ Made with ❤️ by [羽梦千景 Raku Inkyetta](https://github.com/AomiRaku)
 
 **分支版本：Build 4323**
 
-此为最后一个支持转场（morph）的版本留档，不再维护。
+- 此为最后一个支持转场（morph）功能的版本留档，不再维护。
 
-如需使用，请下载源码本地打开 `index.html` 。
+- 如需使用此版本，请下载源码并本地打开 `index.html` 。
 
 ## 功能
 
