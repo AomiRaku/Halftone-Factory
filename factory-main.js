@@ -118,8 +118,8 @@ const state = {
   // --- 创造模式 ---
   elements: [],             // 背景渐变 + 形状，数组顺序即绘制顺序（越后越上层）
   selectedElementId: null,
-  canvasW: 1000,
-  canvasH: 1000,
+  canvasW: 800,
+  canvasH: 800,
   creativeRevision: 0,      // 元素变更计数，用于点集/合成缓存
   creativeCanvas: null,
   creativeCanvasSig: '',
@@ -207,8 +207,8 @@ const GIFLER_SCRIPT_URL = 'https://cdn.jsdelivr.net/npm/gifler@0.1.0/gifler.min.
 // 根据基准分辨率和素材宽高比，计算最终画布的宽高及偏移量（支持留白边距）
 const getCanvasDimensions = (source) => {
   if (state.mode === 'create') {
-    const width = Math.round(clamp(state.canvasW || 1000, 100, 3000));
-    const height = Math.round(clamp(state.canvasH || 1000, 100, 3000));
+    const width = Math.round(clamp(state.canvasW || 800, 100, 3000));
+    const height = Math.round(clamp(state.canvasH || 800, 100, 3000));
     return { width, height, contentW: width, contentH: height, offsetX: 0, offsetY: 0 };
   }
   if (!source) return { width: 1000, height: 1000, contentW: 1000, contentH: 1000, offsetX: 0, offsetY: 0 };
@@ -2465,7 +2465,7 @@ const showConfirm = (message, opts = {}) => new Promise((resolve) => {
   cancel.addEventListener('click', () => cleanup(false));
 });
 
-const APP_VERSION = 'build 4615';
+const APP_VERSION = 'build 4616';
 
 // 单按钮提示弹窗（权限被拒绝等）
 const showAlert = (message, title = '提示') => new Promise((resolve) => {
@@ -2590,9 +2590,9 @@ const resetStaticParams = () => {
   if (isCreateMode()) {
     const oldW = state.canvasW;
     const oldH = state.canvasH;
-    resizeElementsForCanvasChange(oldW, oldH, 1000, 1000, 0, 0);
-    state.canvasW = 1000;
-    state.canvasH = 1000;
+    resizeElementsForCanvasChange(oldW, oldH, 800, 800, 0, 0);
+    state.canvasW = 800;
+    state.canvasH = 800;
     state.creativeRevision += 1;
     state.creativeCanvasSig = '';
   }
@@ -4629,7 +4629,7 @@ if (canvas && context) {
   // 创造模式的画布尺寸
   document.querySelectorAll('[data-canvas-size]').forEach((input) => {
     input.addEventListener('change', () => {
-      const value = clamp(Math.round(Number(input.value) || 1000), ELEMENT_MIN_SIZE, ELEMENT_MAX_SIZE);
+      const value = clamp(Math.round(Number(input.value) || 800), ELEMENT_MIN_SIZE, ELEMENT_MAX_SIZE);
       const oldW = state.canvasW;
       const oldH = state.canvasH;
       const nextW = input.dataset.canvasSize === 'w' ? value : oldW;
