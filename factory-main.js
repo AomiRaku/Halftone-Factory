@@ -2601,7 +2601,7 @@ const showConfirm = (message, opts = {}) => new Promise((resolve) => {
   cancel.addEventListener('click', () => cleanup(false));
 });
 
-const APP_VERSION = 'build 4655';
+const APP_VERSION = 'build 4659';
 
 // 单按钮提示弹窗（权限被拒绝等）
 const showAlert = (message, title = '提示') => new Promise((resolve) => {
@@ -3526,12 +3526,9 @@ const render = () => {
   const deviceWidth = Math.max(1, Math.round(width * ratio));
   const deviceHeight = Math.max(1, Math.round(height * ratio));
 
-  const sizeChanged = canvas.style.width !== `${width}px` || canvas.style.height !== `${height}px`;
   if (canvas.style.width !== `${width}px`) canvas.style.width = `${width}px`;
   if (canvas.style.height !== `${height}px`) canvas.style.height = `${height}px`;
   if (createMode) ensureOverlayViewport();
-
-  if (sizeChanged && !state.canvasEditMode) resetView();
 
   if (canvas.width !== deviceWidth || canvas.height !== deviceHeight) {
     canvas.width = deviceWidth;
@@ -4963,7 +4960,6 @@ if (canvas && context) {
       state.canvasH = nextH;
       input.value = String(value);
       invalidatePointSets();
-      resetView();
       updateElementPanel();
       window._scheduleRender?.();
     });

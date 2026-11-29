@@ -333,14 +333,12 @@
                   <span class="row-label">宽度</span>
                   <span class="num-field">
                     <input type="number" min="100" max="3000" step="10" value="800" data-canvas-size="w" aria-label="画布宽度">
-                    <span class="num-unit">px</span>
                   </span>
                 </label>
                 <label class="num-row">
                   <span class="row-label">高度</span>
                   <span class="num-field">
                     <input type="number" min="100" max="3000" step="10" value="800" data-canvas-size="h" aria-label="画布高度">
-                    <span class="num-unit">px</span>
                   </span>
                 </label>
                 <div class="element-color-row">
@@ -394,6 +392,13 @@
               </div>
               <div class="slider-row">
                 <div class="slider-head">
+                  <span>点密度</span>
+                  <output data-output="step">12</output>
+                </div>
+                <input type="range" min="1" max="21" step="1" value="12" data-control="step" aria-label="点密度">
+              </div>
+              <div class="slider-row">
+                <div class="slider-head">
                   <span>点大小</span>
                   <output data-output="scale">1.00</output>
                 </div>
@@ -405,13 +410,6 @@
                   <output data-output="sizeWeight">1.00</output>
                 </div>
                 <input type="range" min="0" max="1" step="0.01" value="1" data-control="sizeWeight" aria-label="点大小受影响度">
-              </div>
-              <div class="slider-row">
-                <div class="slider-head">
-                  <span>点密度</span>
-                  <output data-output="step">12</output>
-                </div>
-                <input type="range" min="1" max="21" step="1" value="12" data-control="step" aria-label="点密度">
               </div>
               <div class="slider-row">
                 <div class="slider-head">
