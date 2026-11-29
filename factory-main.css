@@ -1645,13 +1645,28 @@ body.canvas-edit-mode .topbar-right .element-menu-wrap {
   top: calc(100% + 14px);
   right: 0;
   z-index: 60;
-  width: 200px;
+  width: 208px;
   max-width: calc(100vw - 28px);
-  padding: 10px 12px;
+  padding: 10px 8px;
   background: var(--bg-2);
   border: 1px solid var(--border-1);
   border-radius: var(--radius-md);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
+  opacity: 0;
+  transform: translateY(-6px) scale(0.97);
+  transform-origin: top right;
+  transition: opacity 160ms var(--ease), transform 180ms var(--ease);
+  pointer-events: none;
+}
+
+.vector-confirm.is-open {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+.vector-confirm.is-closing {
+  pointer-events: none;
 }
 
 .vector-confirm p {
@@ -1714,7 +1729,7 @@ body.canvas-edit-mode .topbar-right .element-menu-wrap {
   left: 0;
   top: 0;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   box-shadow: 0 0 0 1px rgba(255,255,255,0.04), 0 8px 40px rgba(0,0,0,0.6);
   user-select: none;
   touch-action: none;
@@ -2021,7 +2036,7 @@ body.mode-create .canvas-size[data-mode-panel="create"] { display: flex; }
     gap: 8px;
   }
   .vector-confirm {
-    width: 190px;
+    width: 208px;
     right: 12px;
   }
   /* 移动端保留播放/暂停入口（视频、GIF 都靠它），只隐藏信息栏与说明气泡 */

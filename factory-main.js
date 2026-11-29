@@ -2523,7 +2523,7 @@ const showConfirm = (message, opts = {}) => new Promise((resolve) => {
   cancel.addEventListener('click', () => cleanup(false));
 });
 
-const APP_VERSION = 'build 4628';
+const APP_VERSION = 'build 4634';
 
 // 单按钮提示弹窗（权限被拒绝等）
 const showAlert = (message, title = '提示') => new Promise((resolve) => {
@@ -3349,7 +3349,7 @@ const getViewMetrics = (wrap) => {
   };
 };
 
-// 自动 fit 到画布容器中（首次加载 / 窗口 resize 后调用）
+// 自动 fit 到画布容器中（首次加载 / 重置视图时调用）
 const resetView = () => {
   state.viewScale = 1;
   state.viewX = 0;
@@ -3366,6 +3366,16 @@ const resetView = () => {
   }
 
   applyView();
+};
+
+// 保持当前缩放比例，只把画布重新居中（窗口尺寸变化时使用）
+const centerCanvasAtCurrentZoom = () => {
+  const wrap = canvas?.parentElement;
+  if (!wrap || wrap.clientWidth <= 0) return;
+  const activeSource = state.sources[state.activeIndex]?.source || state.sources[0]?.source;
+  const dims = getCanvasDimensions(activeSource);
+  state.viewX = (wrap.clientWidth - dims.width * state.viewScale) * 0.5;
+  state.viewY = (wrap.clientHeight - dims.height * state.viewScale) * 0.5;
 };
 
 // 渲染签名：决定是否需要重新绘制（命中缓存则直接贴回）
@@ -4868,47 +4878,47 @@ if (canvas && context) {
     const vectorConfirm = document.querySelector('[data-vector-confirm]');
     const vectorConfirmOk = document.querySelector('[data-vector-ok]');
     const vectorConfirmCancel = document.querySelector('[data-vector-cancel]');
-    const hideVectorConfirm = (revert = true) => {
-      if (!vectorConfirm) return;
-      vectorConfirm.setAttribute('hidden', '');
+    const vectorConfirmController = createPopover(vectorConfirm, vectorZoomToggle);
+    const closeVectorConfirm = (revert = true) => {
       if (revert) vectorZoomToggle.checked = state.vectorZoom;
+      vectorConfirmController.close();
     };
     vectorZoomToggle.addEventListener('change', () => {
       if (vectorZoomToggle.checked) {
         if (state.vectorZoom) return;
         if (vectorConfirm) {
-          vectorConfirm.removeAttribute('hidden');
+          vectorConfirmController.open();
           return;
         }
         state.vectorZoom = true;
         applyView();
         return;
       }
-      hideVectorConfirm(false);
+      closeVectorConfirm(false);
       state.vectorZoom = false;
       applyView();
     });
     vectorConfirmOk?.addEventListener('click', (event) => {
       event.stopPropagation();
-      hideVectorConfirm(false);
+      vectorConfirmController.close();
       vectorZoomToggle.checked = true;
       state.vectorZoom = true;
       applyView();
     });
     vectorConfirmCancel?.addEventListener('click', (event) => {
       event.stopPropagation();
-      hideVectorConfirm(true);
+      closeVectorConfirm(true);
     });
     document.addEventListener('click', (event) => {
       if (!vectorConfirm || vectorConfirm.hasAttribute('hidden')) return;
       if (vectorConfirm.contains(event.target) || vectorZoomToggle.closest('.vector-zoom-wrap')?.contains(event.target)) return;
-      hideVectorConfirm(true);
+      closeVectorConfirm(true);
     });
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape' || !vectorConfirm || vectorConfirm.hasAttribute('hidden')) return;
       event.preventDefault();
       event.stopPropagation();
-      hideVectorConfirm(true);
+      closeVectorConfirm(true);
     }, true);
   }
 
@@ -4982,12 +4992,16 @@ if (canvas && context) {
     resetStaticParams();
   });
 
-  // 窗口 resize 自动重新 fit
+  // 窗口 resize 只重绘，不重置缩放；保持当前缩放并重新居中
+  let resizeRenderFrame = 0;
   window.addEventListener('resize', () => {
-    resetView();
-    invalidatePointSets();
-    window.requestAnimationFrame(render);
     applySliderAntiMistouch();
+    if (resizeRenderFrame) return;
+    resizeRenderFrame = window.requestAnimationFrame(() => {
+      resizeRenderFrame = 0;
+      centerCanvasAtCurrentZoom();
+      render();
+    });
   }, { passive: true });
 
   window.hfSwitchPanelTab = switchPanelTab;
