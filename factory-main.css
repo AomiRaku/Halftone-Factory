@@ -2020,6 +2020,16 @@ body.mode-create .btn-upload { display: none; }
 
 .canvas-size .element-color-row {
   margin: 0;
+  min-height: 26px;
+}
+
+.canvas-size .num-field input[type="number"] {
+  width: 64px;
+}
+
+.canvas-size .element-color-row .swatch-box {
+  width: 32px;
+  height: 20px;
 }
 
 .num-row {
