@@ -5,6 +5,10 @@ const overlayCanvas = document.querySelector('[data-overlay]');
 const overlayContext = overlayCanvas ? overlayCanvas.getContext('2d') : null;
 const caption = document.querySelector('[data-caption]');
 const zoomLabel = document.querySelector('[data-zoom-label]');
+const zoomPopover = document.querySelector('[data-zoom-popover]');
+const zoomSlider = document.querySelector('[data-zoom-slider]');
+const zoomPopoverValue = document.querySelector('[data-zoom-popover-value]');
+const zoomFitButton = document.querySelector('[data-zoom-fit]');
 const sizeLabel = document.querySelector('[data-size-label]');
 const fileInputs = document.querySelectorAll('[data-file-input]');
 const downloadPngButton = document.querySelector('[data-download-png]') || document.querySelector('[data-download]');
@@ -2597,7 +2601,7 @@ const showConfirm = (message, opts = {}) => new Promise((resolve) => {
   cancel.addEventListener('click', () => cleanup(false));
 });
 
-const APP_VERSION = 'build 4647';
+const APP_VERSION = 'build 4655';
 
 // 单按钮提示弹窗（权限被拒绝等）
 const showAlert = (message, title = '提示') => new Promise((resolve) => {
@@ -3399,7 +3403,19 @@ const applyView = () => {
 };
 
 const updateStatusbar = () => {
-  if (zoomLabel) zoomLabel.textContent = `${Math.round(state.viewScale * 100)}%`;
+  const zoomPercent = Math.round(state.viewScale * 100);
+  if (zoomLabel) zoomLabel.textContent = `${zoomPercent}%`;
+  if (zoomPopoverValue) zoomPopoverValue.textContent = `${zoomPercent}%`;
+  if (zoomSlider) {
+    const min = Number(zoomSlider.min);
+    const max = Number(zoomSlider.max);
+    if (document.activeElement !== zoomSlider) {
+      zoomSlider.value = String(clamp(zoomPercent, min, max));
+    }
+    const value = Number(zoomSlider.value);
+    const pct = getRangePct(zoomSlider, value);
+    zoomSlider.style.setProperty('--val-pct', `${pct.toFixed(2)}%`);
+  }
   if (sizeLabel && canvas) sizeLabel.textContent = `${canvas.offsetWidth} × ${canvas.offsetHeight}`;
 };
 
@@ -3421,6 +3437,8 @@ const getViewMetrics = (wrap) => {
 };
 
 // 自动 fit 到画布容器中（首次加载 / 重置视图时调用）
+const FIT_MARGIN = 12;
+
 const resetView = () => {
   state.viewScale = 1;
   state.viewX = 0;
@@ -3430,7 +3448,9 @@ const resetView = () => {
   const activeSource = state.sources[state.activeIndex]?.source || state.sources[0]?.source;
   const dims = getCanvasDimensions(activeSource);
   if (wrap && wrap.clientWidth > 0 && dims.width > 0) {
-    const fitScale = Math.min(wrap.clientWidth / dims.width, wrap.clientHeight / dims.height, 1);
+    const availableWidth = Math.max(1, wrap.clientWidth - FIT_MARGIN * 2);
+    const availableHeight = Math.max(1, wrap.clientHeight - FIT_MARGIN * 2);
+    const fitScale = Math.min(availableWidth / dims.width, availableHeight / dims.height, 1);
     state.viewScale = fitScale;
     state.viewX = (wrap.clientWidth - dims.width * fitScale) * 0.5;
     state.viewY = (wrap.clientHeight - dims.height * fitScale) * 0.5;
@@ -4535,15 +4555,62 @@ if (canvas && context) {
     }
   });
 
-  // 画布交互：双击 / Ctrl+0 重置视图
-  canvasWrap.addEventListener('dblclick', () => {
-    resetView();
+  // 缩放百分比浮层：滑块调缩放，适应按钮恢复画布适配视图
+  const zoomItem = zoomLabel?.closest('.footer-zoom-item');
+  const zoomPopoverController = createPopover(zoomPopover, zoomLabel);
+  const setZoomPercent = (pct) => {
+    const wrap = canvas?.parentElement;
+    if (!wrap) return;
+    const nextScale = clamp(pct / 100, 0.1, 6);
+    const cx = wrap.clientWidth / 2;
+    const cy = wrap.clientHeight / 2;
+    const localX = (cx - state.viewX) / state.viewScale;
+    const localY = (cy - state.viewY) / state.viewScale;
+    state.viewScale = nextScale;
+    state.viewX = cx - localX * nextScale;
+    state.viewY = cy - localY * nextScale;
+    applyView();
+  };
+  const closeZoomPopover = () => {
+    zoomPopoverController.close();
+  };
+  const openZoomPopover = () => {
+    if (!zoomPopover) return;
+    updateStatusbar();
+    zoomPopoverController.open();
+  };
+  zoomLabel?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (!zoomPopover) return;
+    if (zoomPopover.classList.contains('is-open')) closeZoomPopover();
+    else openZoomPopover();
   });
+  zoomSlider?.addEventListener('input', () => {
+    setZoomPercent(Number(zoomSlider.value));
+  });
+  zoomFitButton?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    resetView();
+    closeZoomPopover();
+  });
+  document.addEventListener('click', (event) => {
+    if (!zoomPopover || !zoomPopover.classList.contains('is-open')) return;
+    if (zoomItem?.contains(event.target) || zoomPopover.contains(event.target)) return;
+    closeZoomPopover();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !zoomPopover || !zoomPopover.classList.contains('is-open')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeZoomPopover();
+  }, true);
 
+  // 画布交互：Ctrl+0 重置视图
   window.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === '0') {
       event.preventDefault();
       resetView();
+      closeZoomPopover();
     }
   });
 

@@ -586,11 +586,19 @@
             <canvas data-overlay class="canvas-overlay" aria-hidden="true"></canvas>
           </figure>
           <footer class="canvas-footer">
-            <span class="canvas-footer-hint">滚轮缩放 拖拽平移 双击还原</span>
             <div class="canvas-footer-meta">
               <span class="footer-item"><span data-caption>等待素材</span></span>
-              <span class="footer-item"><span data-zoom-label>100%</span></span>
+              <span class="footer-item footer-zoom-item">
+                <button type="button" class="footer-zoom-btn" data-zoom-label aria-haspopup="true" aria-expanded="false" title="调整缩放">100%</button>
+              </span>
               <span class="footer-item"><span data-size-label>—</span></span>
+            </div>
+            <div class="zoom-popover" data-zoom-popover hidden>
+              <div class="zoom-popover-head">
+                <output data-zoom-popover-value>100%</output>
+                <button type="button" class="zoom-fit-btn" data-zoom-fit>适应</button>
+              </div>
+              <input type="range" min="10" max="400" step="1" value="100" data-zoom-slider aria-label="画布缩放比例">
             </div>
           </footer>
         </main>
