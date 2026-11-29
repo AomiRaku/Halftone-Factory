@@ -462,12 +462,13 @@ body.mode-create .menu-icon-sources {
 .confirm-overlay.is-critical .btn-primary {
   background: var(--danger);
   border-color: var(--danger);
-  color: #230202;
+  color: #fff;
 }
 .confirm-overlay.is-danger .btn-primary:hover,
 .confirm-overlay.is-critical .btn-primary:hover {
   background: #ef4444;
   border-color: #ef4444;
+  color: #fff;
 }
 .confirm-overlay.is-critical {
   background: color-mix(in srgb, #5d1212 28%, rgba(0, 0, 0, 0.72));
@@ -1811,6 +1812,90 @@ body.canvas-edit-mode .topbar-right .element-menu-wrap {
 }
 
 .canvas-wrap:active { cursor: grabbing; }
+
+/* 缩放/平移超出视口时的悬浮滚动条 */
+.canvas-scrollbars {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  --scrollbar-track: rgba(0, 0, 0, 0.5);
+  --scrollbar-corner: rgba(0, 0, 0, 0.35);
+}
+
+.canvas-scrollbar {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  background: var(--scrollbar-track);
+  border-radius: 0;
+  transition: opacity 140ms var(--ease);
+}
+
+.canvas-scrollbar.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+  cursor: default;
+}
+
+.canvas-scrollbar-x {
+  left: 0;
+  right: 12px;
+  bottom: 0;
+  height: 12px;
+}
+
+.canvas-scrollbar-y {
+  top: 0;
+  bottom: 12px;
+  right: 0;
+  width: 12px;
+}
+
+/* 固定角落方块：仅一条轨道时也保留，避免轨道长度随轴变化 */
+.canvas-scrollbar-corner {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 12px;
+  height: 12px;
+  background: var(--scrollbar-corner);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms var(--ease);
+}
+
+.canvas-scrollbar-corner.is-visible {
+  opacity: 1;
+}
+
+.canvas-scrollbar-thumb {
+  position: absolute;
+  background: var(--bg-4);
+  border-radius: 999px;
+  cursor: default;
+  touch-action: none;
+}
+
+.canvas-scrollbar-thumb:hover {
+  background: var(--border-2);
+}
+
+.canvas-scrollbar-x .canvas-scrollbar-thumb {
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+}
+
+.canvas-scrollbar-y .canvas-scrollbar-thumb {
+  left: 2px;
+  right: 2px;
+  top: 0;
+}
+
+.canvas-scrollbar.is-dragging .canvas-scrollbar-thumb {
+  cursor: default;
+}
 
 .canvas-wrap canvas {
   display: block;

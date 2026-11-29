@@ -582,6 +582,11 @@
           <figure class="canvas-wrap">
             <canvas data-canvas role="img" aria-label="导入图像转换后的点阵半调预览"></canvas>
             <canvas data-overlay class="canvas-overlay" aria-hidden="true"></canvas>
+            <div class="canvas-scrollbars" aria-hidden="true">
+              <div class="canvas-scrollbar canvas-scrollbar-x" data-scrollbar-x><div class="canvas-scrollbar-thumb" data-scrollbar-thumb-x></div></div>
+              <div class="canvas-scrollbar canvas-scrollbar-y" data-scrollbar-y><div class="canvas-scrollbar-thumb" data-scrollbar-thumb-y></div></div>
+              <div class="canvas-scrollbar-corner" data-scrollbar-corner></div>
+            </div>
           </figure>
           <footer class="canvas-footer">
             <div class="canvas-footer-meta">
@@ -596,7 +601,7 @@
                 <output data-zoom-popover-value>100%</output>
                 <button type="button" class="zoom-fit-btn" data-zoom-fit>适应</button>
               </div>
-              <input type="range" min="10" max="400" step="1" value="100" data-zoom-slider aria-label="画布缩放比例">
+              <input type="range" min="10" max="600" step="1" value="100" data-zoom-slider aria-label="画布缩放比例">
             </div>
           </footer>
         </main>

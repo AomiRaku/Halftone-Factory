@@ -9,6 +9,11 @@ const zoomPopover = document.querySelector('[data-zoom-popover]');
 const zoomSlider = document.querySelector('[data-zoom-slider]');
 const zoomPopoverValue = document.querySelector('[data-zoom-popover-value]');
 const zoomFitButton = document.querySelector('[data-zoom-fit]');
+const canvasScrollbarX = document.querySelector('[data-scrollbar-x]');
+const canvasScrollbarY = document.querySelector('[data-scrollbar-y]');
+const canvasScrollbarThumbX = document.querySelector('[data-scrollbar-thumb-x]');
+const canvasScrollbarThumbY = document.querySelector('[data-scrollbar-thumb-y]');
+const canvasScrollbarCorner = document.querySelector('[data-scrollbar-corner]');
 const sizeLabel = document.querySelector('[data-size-label]');
 const fileInputs = document.querySelectorAll('[data-file-input]');
 const downloadPngButton = document.querySelector('[data-download-png]') || document.querySelector('[data-download]');
@@ -1331,6 +1336,7 @@ let editDrag = null;
 let editPointerId = null;
 let canvasResizePreview = null;
 let canvasEditSnapshot = null;
+let canvasScrollDrag = null;
 let editDragCursor = 'grabbing';
 
 const canvasPointFromEvent = (event) => {
@@ -2258,7 +2264,16 @@ const loadDemoSources = async () => {
     updatePlayButton();
     renderMenu();
     setPanelDisabled(false);
+    resetView();
     render();
+    // 首屏布局尚未稳定时，等两帧后再按真实视口适配一次，避免图像首次加载后不可见
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        if (isCreateMode() || state.sources.length === 0) return;
+        resetView();
+        render();
+      });
+    });
     if (state.playing) requestRenderLoop();
   } catch (error) {
     console.warn(error);
@@ -2601,7 +2616,7 @@ const showConfirm = (message, opts = {}) => new Promise((resolve) => {
   cancel.addEventListener('click', () => cleanup(false));
 });
 
-const APP_VERSION = 'build 5165';
+const APP_VERSION = 'build 5194';
 
 // 单按钮提示弹窗（权限被拒绝等）
 const showAlert = (message, title = '提示') => new Promise((resolve) => {
@@ -3388,6 +3403,46 @@ const drawPointSet = (points, paper, ink, colourCtx, opacity = 1) => {
 };
 
 // ==================== 视图控制 ====================
+const CANVAS_SCROLLBAR_GUTTER = 16;
+
+const updateCanvasScrollbars = () => {
+  if (!canvas || !canvasScrollbarX || !canvasScrollbarY) return;
+  const wrap = canvas.parentElement;
+  if (!wrap) return;
+  const dims = getCanvasDimensions(null);
+  const vw = wrap.clientWidth;
+  const vh = wrap.clientHeight;
+  const contentW = dims.width * state.viewScale;
+  const contentH = dims.height * state.viewScale;
+  const rawOverflowX = contentW - vw;
+  const rawOverflowY = contentH - vh;
+  // 滚到两端时各留出一段空间，避免悬浮滚动条盖住画布边缘
+  const overflowX = rawOverflowX > 0.5 ? rawOverflowX + CANVAS_SCROLLBAR_GUTTER * 2 : 0;
+  const overflowY = rawOverflowY > 0.5 ? rawOverflowY + CANVAS_SCROLLBAR_GUTTER * 2 : 0;
+  canvasScrollbarCorner?.classList.toggle('is-visible', overflowX > 0.5 || overflowY > 0.5);
+
+  const updateAxis = (track, thumb, overflow, viewportSize, contentSize, viewOffset, axis) => {
+    const visible = overflow > 0.5;
+    track.classList.toggle('is-visible', visible);
+    if (!visible) return;
+    const trackSize = axis === 'x' ? track.clientWidth : track.clientHeight;
+    const thumbSize = Math.max(24, trackSize * (viewportSize / contentSize));
+    const travel = Math.max(0, trackSize - thumbSize);
+    const scroll = clamp(CANVAS_SCROLLBAR_GUTTER - viewOffset, 0, overflow);
+    const pos = overflow > 0 ? (scroll / overflow) * travel : 0;
+    if (axis === 'x') {
+      thumb.style.width = `${thumbSize}px`;
+      thumb.style.transform = `translateX(${pos}px)`;
+    } else {
+      thumb.style.height = `${thumbSize}px`;
+      thumb.style.transform = `translateY(${pos}px)`;
+    }
+  };
+
+  updateAxis(canvasScrollbarX, canvasScrollbarThumbX, overflowX, vw, contentW, state.viewX, 'x');
+  updateAxis(canvasScrollbarY, canvasScrollbarThumbY, overflowY, vh, contentH, state.viewY, 'y');
+};
+
 const applyView = () => {
   if (!canvas) return;
   const transform = `translate(${state.viewX}px, ${state.viewY}px) scale(${state.viewScale})`;
@@ -3399,6 +3454,7 @@ const applyView = () => {
     render();
   }
   updateStatusbar();
+  updateCanvasScrollbars();
   updateOverlay();
 };
 
@@ -3447,7 +3503,7 @@ const resetView = () => {
   const wrap = canvas?.parentElement;
   const activeSource = state.sources[state.activeIndex]?.source || state.sources[0]?.source;
   const dims = getCanvasDimensions(activeSource);
-  if (wrap && wrap.clientWidth > 0 && dims.width > 0) {
+  if (wrap && wrap.clientWidth > 0 && wrap.clientHeight > 0 && dims.width > 0 && dims.height > 0) {
     const availableWidth = Math.max(1, wrap.clientWidth - FIT_MARGIN * 2);
     const availableHeight = Math.max(1, wrap.clientHeight - FIT_MARGIN * 2);
     const fitScale = Math.min(availableWidth / dims.width, availableHeight / dims.height, 1);
@@ -4329,7 +4385,10 @@ if (canvas && context) {
 
   // overlay 跟随预览区尺寸变化（面板折叠、窗口缩放等）
   if (typeof ResizeObserver !== 'undefined') {
-    const overlayObserver = new ResizeObserver(() => updateOverlay());
+    const overlayObserver = new ResizeObserver(() => {
+      updateOverlay();
+      updateCanvasScrollbars();
+    });
     overlayObserver.observe(canvasWrap);
   }
 
@@ -4382,6 +4441,74 @@ if (canvas && context) {
     state.viewY = my - localY * newScale;
     applyView();
   }, { passive: false });
+
+  // 悬浮滚动条：仅在对应轴溢出时显示，可拖动滑块平移画布
+  const beginCanvasScrollDrag = (axis, event) => {
+    const track = axis === 'x' ? canvasScrollbarX : canvasScrollbarY;
+    const thumb = axis === 'x' ? canvasScrollbarThumbX : canvasScrollbarThumbY;
+    if (!track || !thumb) return;
+    const wrap = canvas?.parentElement;
+    if (!wrap) return;
+    const dims = getCanvasDimensions(null);
+    const viewportSize = axis === 'x' ? wrap.clientWidth : wrap.clientHeight;
+    const contentSize = (axis === 'x' ? dims.width : dims.height) * state.viewScale;
+    const rawOverflow = contentSize - viewportSize;
+    const overflow = rawOverflow > 0.5 ? rawOverflow + CANVAS_SCROLLBAR_GUTTER * 2 : 0;
+    if (overflow <= 0.5) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const trackSize = axis === 'x' ? track.clientWidth : track.clientHeight;
+    const thumbSize = axis === 'x' ? thumb.offsetWidth : thumb.offsetHeight;
+    const travel = Math.max(0, trackSize - thumbSize);
+    const viewOffset = axis === 'x' ? state.viewX : state.viewY;
+    canvasScrollDrag = {
+      axis,
+      startClient: axis === 'x' ? event.clientX : event.clientY,
+      startScroll: clamp(CANVAS_SCROLLBAR_GUTTER - viewOffset, 0, overflow),
+      overflow,
+      trackSize,
+      thumbSize,
+      travel,
+      track
+    };
+    track.classList.add('is-dragging');
+    thumb.setPointerCapture?.(event.pointerId);
+  };
+
+  const bindCanvasScrollbar = (axis, track) => {
+    track?.addEventListener('pointerdown', (event) => {
+      event.stopPropagation();
+      if (!event.target.classList.contains('canvas-scrollbar-thumb')) return;
+      beginCanvasScrollDrag(axis, event);
+    });
+  };
+  bindCanvasScrollbar('x', canvasScrollbarX);
+  bindCanvasScrollbar('y', canvasScrollbarY);
+
+  window.addEventListener('pointermove', (event) => {
+    if (!canvasScrollDrag) return;
+    const drag = canvasScrollDrag;
+    const travel = drag.travel;
+    if (travel <= 0) return;
+    event.preventDefault();
+    const client = drag.axis === 'x' ? event.clientX : event.clientY;
+    const scroll = clamp(
+      drag.startScroll + ((client - drag.startClient) / travel) * drag.overflow,
+      0,
+      drag.overflow
+    );
+    if (drag.axis === 'x') state.viewX = CANVAS_SCROLLBAR_GUTTER - scroll;
+    else state.viewY = CANVAS_SCROLLBAR_GUTTER - scroll;
+    applyView();
+  }, { passive: false });
+
+  const endCanvasScrollDrag = () => {
+    if (!canvasScrollDrag) return;
+    canvasScrollDrag.track.classList.remove('is-dragging');
+    canvasScrollDrag = null;
+  };
+  window.addEventListener('pointerup', endCanvasScrollDrag);
+  window.addEventListener('pointercancel', endCanvasScrollDrag);
 
   // 画布交互：指针拖拽平移 / 双指捏合缩放
   // 用 Map 追踪所有活动指针（支持触屏多指）
