@@ -554,6 +554,10 @@
                   <svg class="play-icon play-pause" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="2.5" width="3.5" height="11" rx="1"/><rect x="9.5" y="2.5" width="3.5" height="11" rx="1"/></svg>
                   <svg class="play-icon play-play" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><polygon points="3,2.5 13.5,8 3,13.5"/></svg>
                 </button>
+              </div>
+            </div>
+            <div class="toolbar-right">
+              <div class="toolbar-controls vector-zoom-wrap">
                 <label class="toggle toggle-sm">
                   <input type="checkbox" data-vector-zoom>
                   <span class="toggle-track"><span class="toggle-thumb"></span></span>
@@ -563,6 +567,13 @@
                   <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1a7 7 0 1 1 0 14A7 7 0 0 1 8 1m0 6.25a.75.75 0 0 0-.75.75v3a.75.75 0 0 0 1.5 0V8a.75.75 0 0 0-.75-.75m0-3a.9.9 0 1 0 0 1.8.9.9 0 0 0 0-1.8"/></svg>
                   <span class="hint-bubble" id="hint-vector-zoom" role="tooltip">开启后放大不会模糊，但对内存与 CPU 压力会显著增大，会出现明显卡顿。</span>
                 </span>
+                <div class="vector-confirm" data-vector-confirm hidden>
+                  <p>矢量缩放会导致明显卡顿，<br>确认开启？</p>
+                  <div class="vector-confirm-actions">
+                    <button type="button" class="btn btn-ghost btn-sm" data-vector-cancel>取消</button>
+                    <button type="button" class="btn btn-sm vector-confirm-danger" data-vector-ok>确认</button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

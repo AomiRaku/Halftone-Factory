@@ -1541,6 +1541,22 @@ body.canvas-edit-mode .topbar-right .element-menu-wrap {
   transform: translateX(-50%) translateY(0);
 }
 
+/* 提示气泡位于顶栏右侧时改为右对齐，避免超出视口 */
+.toolbar-right .hint-bubble {
+  left: auto;
+  right: 0;
+  transform: translateY(-4px);
+}
+.toolbar-right .hint:hover .hint-bubble,
+.toolbar-right .hint:focus-visible .hint-bubble {
+  transform: translateY(0);
+}
+.toolbar-right .hint-bubble::after {
+  left: auto;
+  right: 3px;
+  transform: none;
+}
+
 .play-btn {
   width: 32px;
   height: 32px;
@@ -1611,6 +1627,66 @@ body.canvas-edit-mode .topbar-right .element-menu-wrap {
   flex-shrink: 1;
   min-width: 68px;
 }
+
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.vector-zoom-wrap {
+  position: relative;
+}
+
+.vector-confirm {
+  position: absolute;
+  top: calc(100% + 14px);
+  right: 0;
+  z-index: 60;
+  width: 200px;
+  max-width: calc(100vw - 28px);
+  padding: 10px 12px;
+  background: var(--bg-2);
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius-md);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+.vector-confirm p {
+  margin: 0 0 10px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-1);
+}
+
+.vector-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.vector-confirm-actions .btn {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 10px;
+  border-radius: 3px;
+}
+
+.vector-confirm-danger {
+  background: #ef4444;
+  color: #fff;
+  border: 1px solid #ef4444;
+}
+
+.vector-confirm-danger:hover {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #fff;
+}
+
+.vector-confirm[hidden] { display: none; }
 
 .canvas-wrap {
   flex: 1;
@@ -1943,6 +2019,10 @@ body.mode-create .canvas-size[data-mode-panel="create"] { display: flex; }
     height: 32px;
     padding: 0 8px;
     gap: 8px;
+  }
+  .vector-confirm {
+    width: 190px;
+    right: 12px;
   }
   /* 移动端保留播放/暂停入口（视频、GIF 都靠它），只隐藏信息栏与说明气泡 */
   .canvas-toolbar .hint { display: none; }

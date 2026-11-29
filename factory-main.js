@@ -1180,9 +1180,9 @@ const drawGradientGuides = (ctx, el, width, height) => {
   ctx.stroke();
 };
 
-const drawCanvasEditFrame = (ctx, width, height) => {
-  const a = canvasToOverlay(0, 0);
-  const b = canvasToOverlay(width, height);
+const drawCanvasEditFrame = (ctx, width, height, x = 0, y = 0) => {
+  const a = canvasToOverlay(x, y);
+  const b = canvasToOverlay(x + width, y + height);
   ctx.strokeStyle = ELEMENT_ACCENT;
   ctx.lineWidth = 1.5;
   ctx.setLineDash([6, 4]);
@@ -1190,12 +1190,40 @@ const drawCanvasEditFrame = (ctx, width, height) => {
   ctx.setLineDash([]);
 
   for (const handle of getCanvasEditHandles(width, height)) {
-    const point = canvasToOverlay(handle.x, handle.y);
+    const point = canvasToOverlay(x + handle.x, y + handle.y);
     const half = handle.axis === 'both' ? 5 : 4;
     ctx.fillStyle = ELEMENT_HANDLE_FILL;
     ctx.fillRect(point.x - half, point.y - half, half * 2, half * 2);
     ctx.strokeRect(point.x - half, point.y - half, half * 2, half * 2);
   }
+};
+
+// 画布拖拽预览：不改变实际画布，只画目标框；缩小时把旧画布中将被裁掉的区域压暗
+const drawCanvasResizePreview = (ctx, oldW, oldH) => {
+  const preview = canvasResizePreview;
+  if (!preview) return;
+  const renderScale = preview.scale / state.viewScale;
+  const x = preview.x;
+  const y = preview.y;
+  const width = preview.width * renderScale;
+  const height = preview.height * renderScale;
+
+  if (preview.width < oldW || preview.height < oldH) {
+    const oldA = canvasToOverlay(0, 0);
+    const oldB = canvasToOverlay(oldW, oldH);
+    const frameA = canvasToOverlay(x, y);
+    const frameB = canvasToOverlay(x + width, y + height);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(oldA.x, oldA.y, oldB.x - oldA.x, oldB.y - oldA.y);
+    ctx.rect(frameA.x, frameA.y, frameB.x - frameA.x, frameB.y - frameA.y);
+    ctx.clip('evenodd');
+    ctx.fillStyle = 'rgba(6, 9, 15, 0.58)';
+    ctx.fillRect(oldA.x, oldA.y, oldB.x - oldA.x, oldB.y - oldA.y);
+    ctx.restore();
+  }
+
+  drawCanvasEditFrame(ctx, width, height, x, y);
 };
 
 const updateOverlay = () => {
@@ -1217,7 +1245,8 @@ const updateOverlay = () => {
 
   const dims = getCanvasDimensions(null);
   if (state.canvasEditMode) {
-    drawCanvasEditFrame(ctx, dims.width, dims.height);
+    if (canvasResizePreview) drawCanvasResizePreview(ctx, dims.width, dims.height);
+    else drawCanvasEditFrame(ctx, dims.width, dims.height);
     return;
   }
 
@@ -1298,6 +1327,7 @@ const updateOverlay = () => {
 // ---- 画布上的选择与变换 ----
 let editDrag = null;
 let editPointerId = null;
+let canvasResizePreview = null;
 let editDragCursor = 'grabbing';
 
 const canvasPointFromEvent = (event) => {
@@ -1325,6 +1355,7 @@ const beginCanvasEdit = (event) => {
     const handle = getCanvasEditHandles(width, height)
       .find((item) => distanceBetween(p, item) <= grab);
     if (!handle) return false;
+    canvasResizePreview = null;
     editDrag = {
       kind: 'canvas-resize',
       sx: handle.sx,
@@ -1545,29 +1576,26 @@ const updateCanvasEdit = (event) => {
       }
     }
 
-    const oldCanvasW = state.canvasW;
-    const oldCanvasH = state.canvasH;
     const nextCanvasW = Math.round(newW);
     const nextCanvasH = Math.round(newH);
-    const deltaLeft = (state.viewX - viewX) / scale;
-    const deltaTop = (state.viewY - viewY) / scale;
-    resizeElementsForCanvasChange(
-      oldCanvasW,
-      oldCanvasH,
-      nextCanvasW,
-      nextCanvasH,
-      deltaLeft,
-      deltaTop
-    );
-    state.canvasW = nextCanvasW;
-    state.canvasH = nextCanvasH;
-    state.viewX = viewX;
-    state.viewY = viewY;
-    state.viewScale = scale;
-    syncCanvasSizeInputs();
-    invalidatePointSets();
-    applyView();
-    markCreativeContentChanged();
+    if (nextCanvasW === state.canvasW && nextCanvasH === state.canvasH
+      && viewX === state.viewX && viewY === state.viewY) {
+      canvasResizePreview = null;
+      state.dragChanged = false;
+      updateOverlay();
+      return;
+    }
+    // 只记录目标框，不修改实际画布；松手后才应用尺寸和元素位置
+    canvasResizePreview = {
+      width: nextCanvasW,
+      height: nextCanvasH,
+      viewX,
+      viewY,
+      scale,
+      x: (viewX - state.viewX) / state.viewScale,
+      y: (viewY - state.viewY) / state.viewScale
+    };
+    updateOverlay();
     return;
   }
 
@@ -1724,10 +1752,39 @@ const updateCanvasEdit = (event) => {
 
 const endCanvasEdit = (event) => {
   if (editPointerId === null || event.pointerId !== editPointerId) return false;
+  const preview = canvasResizePreview;
+  const cancelled = event.type === 'pointercancel';
   editPointerId = null;
   editDrag = null;
-  const changed = state.dragChanged;
+  canvasResizePreview = null;
   state.draggingElement = false;
+
+  if (preview && !cancelled) {
+    const oldW = state.canvasW;
+    const oldH = state.canvasH;
+    const deltaLeft = (state.viewX - preview.viewX) / state.viewScale;
+    const deltaTop = (state.viewY - preview.viewY) / state.viewScale;
+    resizeElementsForCanvasChange(oldW, oldH, preview.width, preview.height, deltaLeft, deltaTop);
+    state.canvasW = preview.width;
+    state.canvasH = preview.height;
+    state.viewX = preview.viewX;
+    state.viewY = preview.viewY;
+    state.viewScale = preview.scale;
+    syncCanvasSizeInputs();
+    invalidatePointSets();
+    applyView();
+    state.dragChanged = false;
+    markCreativeContentChanged();
+    return true;
+  }
+
+  if (cancelled) {
+    state.dragChanged = false;
+    updateOverlay();
+    return true;
+  }
+
+  const changed = state.dragChanged;
   state.dragChanged = false;
   if (changed) {
     // 恢复全精度点阵并同步面板最终数值
@@ -1744,6 +1801,7 @@ const setCanvasEditMode = (enabled) => {
   state.canvasEditMode = enabled;
   state.draggingElement = false;
   state.dragChanged = false;
+  canvasResizePreview = null;
   editDrag = null;
   editPointerId = null;
   document.body.classList.toggle('canvas-edit-mode', enabled);
@@ -2465,7 +2523,7 @@ const showConfirm = (message, opts = {}) => new Promise((resolve) => {
   cancel.addEventListener('click', () => cleanup(false));
 });
 
-const APP_VERSION = 'build 4622';
+const APP_VERSION = 'build 4627';
 
 // 单按钮提示弹窗（权限被拒绝等）
 const showAlert = (message, title = '提示') => new Promise((resolve) => {
@@ -4807,10 +4865,51 @@ if (canvas && context) {
   const vectorZoomToggle = document.querySelector('[data-vector-zoom]');
   if (vectorZoomToggle) {
     vectorZoomToggle.checked = state.vectorZoom;
+    const vectorConfirm = document.querySelector('[data-vector-confirm]');
+    const vectorConfirmOk = document.querySelector('[data-vector-ok]');
+    const vectorConfirmCancel = document.querySelector('[data-vector-cancel]');
+    const hideVectorConfirm = (revert = true) => {
+      if (!vectorConfirm) return;
+      vectorConfirm.setAttribute('hidden', '');
+      if (revert) vectorZoomToggle.checked = state.vectorZoom;
+    };
     vectorZoomToggle.addEventListener('change', () => {
-      state.vectorZoom = vectorZoomToggle.checked;
+      if (vectorZoomToggle.checked) {
+        if (state.vectorZoom) return;
+        if (vectorConfirm) {
+          vectorConfirm.removeAttribute('hidden');
+          return;
+        }
+        state.vectorZoom = true;
+        applyView();
+        return;
+      }
+      hideVectorConfirm(false);
+      state.vectorZoom = false;
       applyView();
     });
+    vectorConfirmOk?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      hideVectorConfirm(false);
+      vectorZoomToggle.checked = true;
+      state.vectorZoom = true;
+      applyView();
+    });
+    vectorConfirmCancel?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      hideVectorConfirm(true);
+    });
+    document.addEventListener('click', (event) => {
+      if (!vectorConfirm || vectorConfirm.hasAttribute('hidden')) return;
+      if (vectorConfirm.contains(event.target) || vectorZoomToggle.closest('.vector-zoom-wrap')?.contains(event.target)) return;
+      hideVectorConfirm(true);
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !vectorConfirm || vectorConfirm.hasAttribute('hidden')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      hideVectorConfirm(true);
+    }, true);
   }
 
   // PNG 导出：直接用 canvas.toDataURL，最简单
