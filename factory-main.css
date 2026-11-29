@@ -460,14 +460,14 @@ body.mode-create .menu-icon-sources {
 }
 .confirm-overlay.is-danger .btn-primary,
 .confirm-overlay.is-critical .btn-primary {
-  background: var(--danger);
-  border-color: var(--danger);
+  background: #ef4444;
+  border-color: #ef4444;
   color: #fff;
 }
 .confirm-overlay.is-danger .btn-primary:hover,
 .confirm-overlay.is-critical .btn-primary:hover {
-  background: #ef4444;
-  border-color: #ef4444;
+  background: #dc2626;
+  border-color: #dc2626;
   color: #fff;
 }
 .confirm-overlay.is-critical {
