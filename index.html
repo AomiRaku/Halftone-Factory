@@ -249,8 +249,6 @@
             </div>
           </section>
 
-          <div class="panel-divider" data-mode-panel="create" aria-hidden="true"></div>
-
           <section class="panel-section" data-tab="static" data-mode-panel="image" aria-label="色彩">
             <header class="section-header">
               <div class="section-header-left">
@@ -310,7 +308,7 @@
                 <span class="section-hint">canvas</span>
               </div>
               <button type="button" class="canvas-edit-btn" data-canvas-edit aria-pressed="false" title="手动调整画布尺寸" aria-label="手动调整画布尺寸">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M17.667 2.667H6.333a3.67 3.67 0 0 0-3.666 3.666v11.334a3.67 3.67 0 0 0 3.666 3.666h11.334a3.67 3.67 0 0 0 3.666-3.666V6.333a3.67 3.67 0 0 0-3.666-3.666M11 18H7a1 1 0 0 1-1-1v-4a1 1 0 0 1 2 0v3h3a1 1 0 0 1 0 2m7-7a1 1 0 0 1-2 0V8h-3a1 1 0 0 1 0-2h4a1 1 0 0 1 1 1z"/></svg>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true" focusable="false"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M14 15H9v-5m7-7h5v5m0-5L9 15"/></svg>
               </button>
             </header>
             <div class="panel-body">
@@ -372,6 +370,8 @@
               </div>
             </div>
           </section>
+
+          <div class="panel-divider" data-mode-panel="create" aria-hidden="true"></div>
 
           <section class="panel-section" data-tab="static" aria-label="点">
             <header class="section-header">
@@ -554,6 +554,10 @@
                   <svg class="play-icon play-pause" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="2.5" width="3.5" height="11" rx="1"/><rect x="9.5" y="2.5" width="3.5" height="11" rx="1"/></svg>
                   <svg class="play-icon play-play" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><polygon points="3,2.5 13.5,8 3,13.5"/></svg>
                 </button>
+              </div>
+              <div class="canvas-edit-actions">
+                <button type="button" class="btn btn-primary btn-sm" data-canvas-edit-confirm>确定调整</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-canvas-edit-cancel>取消</button>
               </div>
             </div>
             <div class="toolbar-right">

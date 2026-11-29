@@ -1129,30 +1129,28 @@ const canvasToOverlay = (x, y) => ({
 });
 
 const drawGradientGuides = (ctx, el, width, height) => {
-  const { p1, p2, mid, midPoint } = getGradientHandles(el, width, height);
+  const { p1, p2, midPoint } = getGradientHandles(el, width, height);
   const s1 = canvasToOverlay(p1.x, p1.y);
   const s2 = canvasToOverlay(p2.x, p2.y);
   const sm = canvasToOverlay(midPoint.x, midPoint.y);
 
-  const gradient = ctx.createLinearGradient(s1.x, s1.y, s2.x, s2.y);
-  gradient.addColorStop(0, hexToRgba(state.ink, 1));
-  gradient.addColorStop(mid, hexToRgba(state.ink, 0.5));
-  gradient.addColorStop(1, hexToRgba(state.ink, 0));
-
-  // 先铺一条深色描边，保证浅色在浅色画布上也看得见
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
-  ctx.lineWidth = 7;
+  // 控制线采用与控制点一致的黑线 + 青色描边，不再使用元素颜色
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = ELEMENT_ACCENT;
+  ctx.lineWidth = 3.5;
   ctx.beginPath();
   ctx.moveTo(s1.x, s1.y);
   ctx.lineTo(s2.x, s2.y);
   ctx.stroke();
 
-  ctx.strokeStyle = gradient;
-  ctx.lineWidth = 4;
+  ctx.strokeStyle = ELEMENT_HANDLE_FILL;
+  ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(s1.x, s1.y);
   ctx.lineTo(s2.x, s2.y);
   ctx.stroke();
+  ctx.restore();
 
   // 两端手柄
   [[s1.x, s1.y], [s2.x, s2.y]].forEach(([x, y]) => {
@@ -1328,6 +1326,7 @@ const updateOverlay = () => {
 let editDrag = null;
 let editPointerId = null;
 let canvasResizePreview = null;
+let canvasEditSnapshot = null;
 let editDragCursor = 'grabbing';
 
 const canvasPointFromEvent = (event) => {
@@ -1484,6 +1483,19 @@ const resizeElementsForCanvasChange = (oldW, oldH, newW, newH, deltaLeft = 0, de
 
 const updateCanvasEdit = (event) => {
   if (!editDrag) return;
+
+  // 画布调整模式下拖拽空白处：只平移视图，不修改画布内容
+  if (editDrag.kind === 'canvas-pan') {
+    const wrap = canvas?.parentElement;
+    if (!wrap) return;
+    const zoom = getViewMetrics(wrap).zoom;
+    state.viewX = editDrag.startViewX + (event.clientX - editDrag.startClientX) / zoom;
+    state.viewY = editDrag.startViewY + (event.clientY - editDrag.startClientY) / zoom;
+    state.dragChanged = false;
+    applyView();
+    return;
+  }
+
   state.dragChanged = true;
 
   if (editDrag.kind === 'canvas-resize') {
@@ -1753,11 +1765,18 @@ const updateCanvasEdit = (event) => {
 const endCanvasEdit = (event) => {
   if (editPointerId === null || event.pointerId !== editPointerId) return false;
   const preview = canvasResizePreview;
+  const wasPan = editDrag?.kind === 'canvas-pan';
   const cancelled = event.type === 'pointercancel';
   editPointerId = null;
   editDrag = null;
   canvasResizePreview = null;
   state.draggingElement = false;
+
+  if (wasPan) {
+    state.dragChanged = false;
+    canvas.parentElement.style.cursor = 'grab';
+    return true;
+  }
 
   if (preview && !cancelled) {
     const oldW = state.canvasW;
@@ -1795,9 +1814,38 @@ const endCanvasEdit = (event) => {
   return true;
 };
 
-const setCanvasEditMode = (enabled) => {
+const cloneCanvasEditElements = () => {
+  try {
+    return typeof structuredClone === 'function'
+      ? structuredClone(state.elements)
+      : JSON.parse(JSON.stringify(state.elements));
+  } catch {
+    return JSON.parse(JSON.stringify(state.elements));
+  }
+};
+
+const setCanvasEditMode = (enabled, options = {}) => {
   if (enabled && !isCreateMode()) return;
   if (state.canvasEditMode === enabled) return;
+  const restore = !enabled && options.restore === true && canvasEditSnapshot;
+  if (enabled) {
+    canvasEditSnapshot = {
+      canvasW: state.canvasW,
+      canvasH: state.canvasH,
+      elements: cloneCanvasEditElements(),
+      selectedElementId: state.selectedElementId
+    };
+  }
+  if (restore) {
+    state.canvasW = canvasEditSnapshot.canvasW;
+    state.canvasH = canvasEditSnapshot.canvasH;
+    state.elements = canvasEditSnapshot.elements;
+    state.selectedElementId = canvasEditSnapshot.selectedElementId;
+    state.creativeRevision += 1;
+    state.creativeCanvasSig = '';
+    syncCanvasSizeInputs();
+    invalidatePointSets();
+  }
   state.canvasEditMode = enabled;
   state.draggingElement = false;
   state.dragChanged = false;
@@ -1809,20 +1857,46 @@ const setCanvasEditMode = (enabled) => {
   if (button) {
     button.classList.toggle('is-active', enabled);
     button.setAttribute('aria-pressed', String(enabled));
+    button.disabled = enabled;
+    button.setAttribute('aria-disabled', String(enabled));
   }
   if (canvas?.parentElement) canvas.parentElement.style.cursor = '';
-  if (enabled) selectElement(null);
+  if (enabled) {
+    selectElement(null);
+  } else {
+    canvasEditSnapshot = null;
+    syncCanvasSizeInputs();
+    if (restore) applyView();
+    if (restore && state.selectedElementId && findElement(state.selectedElementId)) {
+      selectElement(state.selectedElementId);
+    } else {
+      updateElementPanel();
+    }
+  }
   markCreativeContentChanged();
-  if (!enabled) resetView();
 };
 
-// 画布尺寸编辑模式下，Enter / Esc 统一退出；若正在输入宽高，先提交数值
-const exitCanvasEditByKeyboard = () => {
+const confirmCanvasEditMode = () => {
+  if (!state.canvasEditMode) return;
+  setCanvasEditMode(false);
+};
+
+const cancelCanvasEditMode = () => {
+  if (!state.canvasEditMode) return;
+  setCanvasEditMode(false, { restore: true });
+};
+
+// 画布尺寸编辑模式下，Enter 提交，Esc 取消；若正在输入宽高，先提交数值
+const flushCanvasSizeInput = () => {
   const active = document.activeElement;
   if (active?.matches?.('[data-canvas-size]')) {
     active.dispatchEvent(new Event('change', { bubbles: true }));
   }
-  setCanvasEditMode(false);
+};
+
+const exitCanvasEditByKeyboard = () => {
+  flushCanvasSizeInput();
+  cancelCanvasEditMode();
 };
 
 // 悬停光标：元素/手柄用抓取光标，缩放手柄按朝向显示横竖/对角箭头
@@ -1838,7 +1912,7 @@ const getCanvasHoverCursor = (event) => {
   if (state.canvasEditMode) {
     const handle = getCanvasEditHandles(width, height)
       .find((item) => distanceBetween(p, item) <= grab);
-    return handle ? getResizeCursor(0, handle.axis, handle.sx, handle.sy) : '';
+    return handle ? getResizeCursor(0, handle.axis, handle.sx, handle.sy) : 'grab';
   }
 
   if (selected) {
@@ -2523,7 +2597,7 @@ const showConfirm = (message, opts = {}) => new Promise((resolve) => {
   cancel.addEventListener('click', () => cleanup(false));
 });
 
-const APP_VERSION = 'build 4634';
+const APP_VERSION = 'build 4647';
 
 // 单按钮提示弹窗（权限被拒绝等）
 const showAlert = (message, title = '提示') => new Promise((resolve) => {
@@ -2633,12 +2707,9 @@ const resetStaticParams = () => {
   state.contrast = 1.2;
   state.detail = 0.5;
   state.highlightDetail = 0.5;
-  state.ink = '#7c4c09';
-  state.paper = '#f7f3ec';
   state.shadowInk = '#23322d';
   state.midInk = '#2fb69a';
   state.highlightInk = '#e7e4d8';
-  state.transparent = false;
   state.texture = false;
   state.invert = false;
   state.allowTransparency = false;
@@ -2646,13 +2717,13 @@ const resetStaticParams = () => {
   state.canvasRes = 1000;
   state.canvasPadding = false;
   if (isCreateMode()) {
-    const oldW = state.canvasW;
-    const oldH = state.canvasH;
-    resizeElementsForCanvasChange(oldW, oldH, 800, 800, 0, 0);
-    state.canvasW = 800;
-    state.canvasH = 800;
+    // 创造模式的画布 section（尺寸/颜色/背景/透明）不参与重置
     state.creativeRevision += 1;
     state.creativeCanvasSig = '';
+  } else {
+    state.ink = '#7c4c09';
+    state.paper = '#f7f3ec';
+    state.transparent = false;
   }
   window._syncControlsFromState?.();
   invalidatePointSets();
@@ -4310,14 +4381,29 @@ if (canvas && context) {
 
   canvasWrap.addEventListener('pointerdown', (event) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
-    // 画布尺寸编辑模式：只响应画布边框手柄，不选中元素、不平移
+    // 画布尺寸编辑模式：拖拽边框手柄调整尺寸，拖拽其它位置平移
     if (isCreateMode() && state.canvasEditMode) {
-      if (editPointerId === null && beginCanvasEdit(event)) {
-        editPointerId = event.pointerId;
-        state.draggingElement = true;
-        state.dragChanged = false;
-        canvasWrap.setPointerCapture(event.pointerId);
-        canvasWrap.style.cursor = editDragCursor;
+      if (editPointerId === null) {
+        if (beginCanvasEdit(event)) {
+          editPointerId = event.pointerId;
+          state.draggingElement = true;
+          state.dragChanged = false;
+          canvasWrap.setPointerCapture(event.pointerId);
+          canvasWrap.style.cursor = editDragCursor;
+        } else {
+          editPointerId = event.pointerId;
+          editDrag = {
+            kind: 'canvas-pan',
+            startClientX: event.clientX,
+            startClientY: event.clientY,
+            startViewX: state.viewX,
+            startViewY: state.viewY
+          };
+          state.draggingElement = false;
+          state.dragChanged = false;
+          canvasWrap.setPointerCapture(event.pointerId);
+          canvasWrap.style.cursor = 'grabbing';
+        }
       }
       return;
     }
@@ -4817,7 +4903,17 @@ if (canvas && context) {
   });
 
   document.querySelector('[data-canvas-edit]')?.addEventListener('click', () => {
-    setCanvasEditMode(!state.canvasEditMode);
+    if (!state.canvasEditMode) setCanvasEditMode(true);
+  });
+
+  document.querySelector('[data-canvas-edit-confirm]')?.addEventListener('click', () => {
+    flushCanvasSizeInput();
+    confirmCanvasEditMode();
+  });
+
+  document.querySelector('[data-canvas-edit-cancel]')?.addEventListener('click', () => {
+    flushCanvasSizeInput();
+    cancelCanvasEditMode();
   });
 
   // 全局点击/Esc：点击外部或按 Esc 关闭所有弹层
@@ -4850,7 +4946,8 @@ if (canvas && context) {
     }
     if (e.key === 'Enter' && state.canvasEditMode && !document.querySelector('.confirm-overlay')) {
       e.preventDefault();
-      exitCanvasEditByKeyboard();
+      flushCanvasSizeInput();
+      confirmCanvasEditMode();
     }
     if ((e.key === 'Delete' || e.key === 'Backspace') && isCreateMode() && !state.canvasEditMode) {
       const tag = document.activeElement?.tagName;
@@ -4985,7 +5082,7 @@ if (canvas && context) {
   // 重置参数按钮
   document.querySelector('[data-reset-params]')?.addEventListener('click', async () => {
     const message = isCreateMode()
-      ? '确定要重置参数吗？已放置的元素不会被清空。'
+      ? '确定要重置参数吗？已放置的元素和画布设置不会被重置。'
       : '确定要重置本页参数吗？素材不会被清空。';
     const ok = await showConfirm(message, { title: '重置参数', danger: true });
     if (!ok) return;

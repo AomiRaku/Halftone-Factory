@@ -87,6 +87,18 @@ button:focus-visible, input:focus-visible {
   gap: 6px;
 }
 
+/* 元素列表与导出按钮之间留出更明显的分组间距 */
+@media (min-width: 641px) {
+  .topbar-right .element-menu-wrap {
+    margin-right: 8px;
+  }
+
+  /* 最右侧菜单按钮与相邻按钮的间距保持一致，去掉多余右边距 */
+  .app-topbar {
+    padding-right: 6px;
+  }
+}
+
 .topbar-divider {
   width: 1px;
   height: 20px;
@@ -172,6 +184,11 @@ body.mode-create .menu-icon-sources {
 
 .btn-menu {
   gap: 4px;
+}
+
+/* 顶栏最右侧菜单按钮收窄左右内边距 */
+.btn[data-util-menu-toggle] {
+  padding: 0 6px;
 }
 
 .menu-count {
@@ -812,6 +829,18 @@ body.mode-create .menu-icon-sources {
   color: var(--text-1);
 }
 
+.btn-secondary {
+  background: var(--bg-3);
+  color: var(--text-1);
+  border: 1px solid var(--border-2);
+}
+
+.btn-secondary:hover {
+  background: var(--bg-4);
+  color: var(--text-1);
+  border-color: var(--border-2);
+}
+
 .btn-full {
   display: flex;
   align-items: center;
@@ -1045,10 +1074,42 @@ body.mode-create .canvas-edit-btn {
   border-color: var(--border-1);
 }
 
+.canvas-edit-actions {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+body.canvas-edit-mode .canvas-edit-actions { display: flex; }
+
+body.canvas-edit-mode .canvas-toolbar .toolbar-left > .toolbar-controls {
+  display: none;
+}
+
+.canvas-edit-actions .btn {
+  height: 24px;
+  padding: 0 9px;
+  font-size: 11px;
+  border-radius: var(--radius-sm);
+}
+
 body.canvas-edit-mode .canvas-edit-btn {
   color: var(--accent);
   background: var(--accent-dim);
   border-color: var(--accent-mid);
+}
+
+.canvas-edit-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+body.canvas-edit-mode .canvas-edit-btn:disabled {
+  color: var(--text-3);
+  background: transparent;
+  border-color: transparent;
 }
 
 /* 编辑画布尺寸时，除宽高外全部禁用并置灰 */
@@ -1967,10 +2028,13 @@ body.mode-create .btn-upload { display: none; }
 .font-load-btn[hidden] { display: none; }
 
 .panel-divider {
-  height: 1px;
+  height: 5px;
   margin: 0 12px;
-  background: var(--border-2);
   flex-shrink: 0;
+  background:
+    radial-gradient(circle, var(--text-4) 0 1.5px, transparent 1.6px) center / 4px 4px no-repeat,
+    linear-gradient(var(--border-1), var(--border-1)) left center / calc(50% - 9px) 1px no-repeat,
+    linear-gradient(var(--border-1), var(--border-1)) right center / calc(50% - 9px) 1px no-repeat;
 }
 
 /* 模式可见性放最后，避免被组件自身的 display 覆盖 */
@@ -2034,6 +2098,28 @@ body.mode-create .canvas-size[data-mode-panel="create"] { display: flex; }
     height: 32px;
     padding: 0 8px;
     gap: 8px;
+  }
+  /* 手机上画布栏很窄：调整画布时左侧放确定/取消，右侧只留矢量缩放开关 */
+  body.canvas-edit-mode .canvas-edit-actions {
+    display: flex;
+    width: auto;
+    justify-content: flex-start;
+  }
+  body.canvas-edit-mode .canvas-edit-actions .btn {
+    padding: 0 6px;
+  }
+  body.canvas-edit-mode .canvas-toolbar .toolbar-left {
+    min-width: 0;
+    flex-shrink: 1;
+  }
+  body.canvas-edit-mode .canvas-toolbar .toggle-label {
+    display: none;
+  }
+  body.canvas-edit-mode .canvas-toolbar .vector-zoom-wrap .toggle-sm {
+    margin-right: 0;
+  }
+  body.canvas-edit-mode .canvas-toolbar .toolbar-right {
+    gap: 4px;
   }
   .vector-confirm {
     width: 208px;
