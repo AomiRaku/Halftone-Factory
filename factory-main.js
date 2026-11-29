@@ -112,6 +112,9 @@ const state = {
   canvasPadding: false,
   // --- 模式 ---
   mode: 'image',            // 'image' | 'create'
+  canvasEditMode: false,    // 创造模式下手动拖拽画布尺寸
+  draggingElement: false,   // 拖拽元素/画布手柄时，暂缓同步左侧面板
+  dragChanged: false,
   // --- 创造模式 ---
   elements: [],             // 背景渐变 + 形状，数组顺序即绘制顺序（越后越上层）
   selectedElementId: null,
@@ -677,7 +680,7 @@ const markCreativeContentChanged = () => {
   state.creativeRevision += 1;
   state.creativeCanvasSig = '';
   invalidatePointSets();
-  updateElementPanel();
+  if (!state.draggingElement) updateElementPanel();
   updateOverlay();
   window._scheduleRender?.();
   if (menuPopover && !menuPopover.hasAttribute('hidden')) renderMenu();
@@ -940,7 +943,7 @@ const drawCreativeGradient = (ctx, el, width, height) => {
 
 const getCreativeCanvas = (width, height) => {
   // 合成结果依赖：尺寸、元素版本、纸色、透明、以及反相（渐变遮罩的黑白取值随反相切换）
-  const sig = `${width}x${height}|${state.creativeRevision}|${state.paper}|${state.transparent ? 1 : 0}|${state.invert ? 1 : 0}`;
+  const sig = `${width}x${height}|${state.creativeRevision}|${state.paper}|${state.transparent ? 1 : 0}|${state.invert ? 1 : 0}|${state.canvasEditMode ? 1 : 0}`;
   if (state.creativeCanvas && state.creativeCanvasSig === sig) return state.creativeCanvas;
 
   let workCanvas = state.creativeCanvas;
@@ -1046,8 +1049,19 @@ const getResizeCursor = (rotation, axis, lx, ly) => {
   return Math.abs(dy) >= Math.abs(dx) ? 'ns-resize' : 'ew-resize';
 };
 
-const getGradientHandles = (el, width, height) => {
-  const p1 = { x: el.p1.x * width, y: el.p1.y * height };
+// 画布尺寸拖拽手柄：四角 + 四边（无旋转）
+const getCanvasEditHandles = (width, height) => [
+  { x: 0, y: 0, sx: -1, sy: -1, axis: 'both' },
+  { x: width, y: 0, sx: 1, sy: -1, axis: 'both' },
+  { x: width, y: height, sx: 1, sy: 1, axis: 'both' },
+  { x: 0, y: height, sx: -1, sy: 1, axis: 'both' },
+  { x: width, y: height / 2, sx: 1, sy: 0, axis: 'x' },
+  { x: width / 2, y: height, sx: 0, sy: 1, axis: 'y' },
+  { x: 0, y: height / 2, sx: -1, sy: 0, axis: 'x' },
+  { x: width / 2, y: 0, sx: 0, sy: -1, axis: 'y' }
+];
+
+const getGradientHandles = (el, width, height) => {  const p1 = { x: el.p1.x * width, y: el.p1.y * height };
   const p2 = { x: el.p2.x * width, y: el.p2.y * height };
   const mid = clamp(el.mid ?? 0.5, 0.05, 0.95);
   return {
@@ -1166,6 +1180,24 @@ const drawGradientGuides = (ctx, el, width, height) => {
   ctx.stroke();
 };
 
+const drawCanvasEditFrame = (ctx, width, height) => {
+  const a = canvasToOverlay(0, 0);
+  const b = canvasToOverlay(width, height);
+  ctx.strokeStyle = ELEMENT_ACCENT;
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([6, 4]);
+  ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+  ctx.setLineDash([]);
+
+  for (const handle of getCanvasEditHandles(width, height)) {
+    const point = canvasToOverlay(handle.x, handle.y);
+    const half = handle.axis === 'both' ? 5 : 4;
+    ctx.fillStyle = ELEMENT_HANDLE_FILL;
+    ctx.fillRect(point.x - half, point.y - half, half * 2, half * 2);
+    ctx.strokeRect(point.x - half, point.y - half, half * 2, half * 2);
+  }
+};
+
 const updateOverlay = () => {
   if (!overlayCanvas || !overlayContext || !canvas) return;
   if (!isCreateMode()) {
@@ -1183,9 +1215,14 @@ const updateOverlay = () => {
   const ctx = overlayContext;
   ctx.clearRect(0, 0, view.width, view.height);
 
+  const dims = getCanvasDimensions(null);
+  if (state.canvasEditMode) {
+    drawCanvasEditFrame(ctx, dims.width, dims.height);
+    return;
+  }
+
   const selected = getSelectedElement();
   if (!selected) return;
-  const dims = getCanvasDimensions(null);
 
   if (selected.type === 'gradient') {
     drawGradientGuides(ctx, selected, dims.width, dims.height);
@@ -1284,6 +1321,24 @@ const beginCanvasEdit = (event) => {
   const grab = 9 / Math.max(0.05, p.scale);
   const selected = getSelectedElement();
 
+  if (state.canvasEditMode) {
+    const handle = getCanvasEditHandles(width, height)
+      .find((item) => distanceBetween(p, item) <= grab);
+    if (!handle) return false;
+    editDrag = {
+      kind: 'canvas-resize',
+      sx: handle.sx,
+      sy: handle.sy,
+      startW: width,
+      startH: height,
+      startViewX: state.viewX,
+      startViewY: state.viewY,
+      startScale: state.viewScale
+    };
+    editDragCursor = getResizeCursor(0, handle.axis, handle.sx, handle.sy);
+    return true;
+  }
+
   if (selected) {
     if (selected.type === 'gradient') {
       const handles = getGradientHandles(selected, width, height);
@@ -1365,8 +1420,157 @@ const beginCanvasEdit = (event) => {
   return false;
 };
 
+// 改变画布尺寸时保持已放置元素的像素大小与位置，不让它们跟着画布一起缩放变形
+const resizeElementsForCanvasChange = (oldW, oldH, newW, newH, deltaLeft = 0, deltaTop = 0) => {
+  if (!isCreateMode() || oldW <= 0 || oldH <= 0 || newW <= 0 || newH <= 0) return;
+  if (oldW === newW && oldH === newH && deltaLeft === 0 && deltaTop === 0) return;
+  const oldMin = Math.min(oldW, oldH);
+  const newMin = Math.min(newW, newH);
+  for (const el of state.elements) {
+    el.x = (el.x * oldW + deltaLeft) / newW;
+    el.y = (el.y * oldH + deltaTop) / newH;
+    // 柔边按画布短边归一化，尺寸改变时换算回同样的像素模糊半径
+    if (el.softness) el.softness = (el.softness * oldMin) / newMin;
+    if (el.type === 'gradient') {
+      el.p1 = {
+        x: (el.p1.x * oldW + deltaLeft) / newW,
+        y: (el.p1.y * oldH + deltaTop) / newH
+      };
+      el.p2 = {
+        x: (el.p2.x * oldW + deltaLeft) / newW,
+        y: (el.p2.y * oldH + deltaTop) / newH
+      };
+    } else if (el.type === 'text') {
+      const fontPx = (el.fontSize ?? 0.08) * oldH;
+      el.fontSize = fontPx / newH;
+      measureTextElement(el, newW, newH);
+    } else {
+      el.rx = (el.rx * oldW) / newW;
+      el.ry = (el.ry * oldH) / newH;
+    }
+  }
+};
+
 const updateCanvasEdit = (event) => {
   if (!editDrag) return;
+  state.dragChanged = true;
+
+  if (editDrag.kind === 'canvas-resize') {
+    const wrap = canvas?.parentElement;
+    if (!wrap) return;
+    const metrics = getViewMetrics(wrap);
+    const local = metrics.toLocal(event.clientX, event.clientY);
+    const { sx, sy, startW, startH, startViewX, startViewY, startScale } = editDrag;
+    const scale = startScale;
+    const rightScreen = startViewX + startW * scale;
+    const bottomScreen = startViewY + startH * scale;
+    const centerX = startViewX + (startW * scale) / 2;
+    const centerY = startViewY + (startH * scale) / 2;
+    const centerBased = event.ctrlKey || event.metaKey;
+    const keepRatio = event.shiftKey;
+    let newW = startW;
+    let newH = startH;
+    let viewX = startViewX;
+    let viewY = startViewY;
+
+    if (keepRatio) {
+      const ratio = startW / startH;
+      let factor;
+      if (centerBased) {
+        if (sx && sy) {
+          const vecX = (sx * startW * scale) / 2;
+          const vecY = (sy * startH * scale) / 2;
+          factor = ((local.x - centerX) * vecX + (local.y - centerY) * vecY)
+            / (vecX * vecX + vecY * vecY || 1);
+        } else if (sx) {
+          factor = (2 * Math.abs(local.x - centerX) / scale) / startW;
+        } else {
+          factor = (2 * Math.abs(local.y - centerY) / scale) / startH;
+        }
+      } else if (sx && sy) {
+        const anchorScreenX = sx > 0 ? startViewX : rightScreen;
+        const anchorScreenY = sy > 0 ? startViewY : bottomScreen;
+        const vecX = sx * startW * scale;
+        const vecY = sy * startH * scale;
+        factor = ((local.x - anchorScreenX) * vecX + (local.y - anchorScreenY) * vecY)
+          / (vecX * vecX + vecY * vecY || 1);
+      } else if (sx) {
+        const candidateW = sx > 0
+          ? (local.x - startViewX) / scale
+          : (rightScreen - local.x) / scale;
+        factor = candidateW / startW;
+      } else {
+        const candidateH = sy > 0
+          ? (local.y - startViewY) / scale
+          : (bottomScreen - local.y) / scale;
+        factor = candidateH / startH;
+      }
+      const minFactor = Math.max(ELEMENT_MIN_SIZE / startW, ELEMENT_MIN_SIZE / startH);
+      const maxFactor = Math.min(ELEMENT_MAX_SIZE / startW, ELEMENT_MAX_SIZE / startH);
+      factor = clamp(factor, minFactor, maxFactor);
+      newW = startW * factor;
+      newH = startH * factor;
+      if (centerBased) {
+        viewX = centerX - (newW * scale) / 2;
+        viewY = centerY - (newH * scale) / 2;
+      } else {
+        if (sx > 0) viewX = startViewX;
+        else if (sx < 0) viewX = rightScreen - newW * scale;
+        else viewX = centerX - (newW * scale) / 2;
+        if (sy > 0) viewY = startViewY;
+        else if (sy < 0) viewY = bottomScreen - newH * scale;
+        else viewY = centerY - (newH * scale) / 2;
+      }
+    } else if (centerBased) {
+      if (sx) {
+        newW = clamp((2 * Math.abs(local.x - centerX)) / scale, ELEMENT_MIN_SIZE, ELEMENT_MAX_SIZE);
+        viewX = centerX - (newW * scale) / 2;
+      }
+      if (sy) {
+        newH = clamp((2 * Math.abs(local.y - centerY)) / scale, ELEMENT_MIN_SIZE, ELEMENT_MAX_SIZE);
+        viewY = centerY - (newH * scale) / 2;
+      }
+    } else {
+      if (sx > 0) {
+        newW = clamp((local.x - startViewX) / scale, ELEMENT_MIN_SIZE, ELEMENT_MAX_SIZE);
+      } else if (sx < 0) {
+        newW = clamp((rightScreen - local.x) / scale, ELEMENT_MIN_SIZE, ELEMENT_MAX_SIZE);
+        viewX = rightScreen - newW * scale;
+      }
+      if (sy > 0) {
+        newH = clamp((local.y - startViewY) / scale, ELEMENT_MIN_SIZE, ELEMENT_MAX_SIZE);
+      } else if (sy < 0) {
+        newH = clamp((bottomScreen - local.y) / scale, ELEMENT_MIN_SIZE, ELEMENT_MAX_SIZE);
+        viewY = bottomScreen - newH * scale;
+      }
+    }
+
+    const oldCanvasW = state.canvasW;
+    const oldCanvasH = state.canvasH;
+    const nextCanvasW = Math.round(newW);
+    const nextCanvasH = Math.round(newH);
+    const deltaLeft = (state.viewX - viewX) / scale;
+    const deltaTop = (state.viewY - viewY) / scale;
+    resizeElementsForCanvasChange(
+      oldCanvasW,
+      oldCanvasH,
+      nextCanvasW,
+      nextCanvasH,
+      deltaLeft,
+      deltaTop
+    );
+    state.canvasW = nextCanvasW;
+    state.canvasH = nextCanvasH;
+    state.viewX = viewX;
+    state.viewY = viewY;
+    state.viewScale = scale;
+    syncCanvasSizeInputs();
+    invalidatePointSets();
+    applyView();
+    markCreativeContentChanged();
+    return;
+  }
+
   const el = findElement(editDrag.id);
   if (!el) return;
   const p = canvasPointFromEvent(event);
@@ -1428,6 +1632,8 @@ const updateCanvasEdit = (event) => {
       el.flipX = (editDrag.startFlipX ?? false) !== mirrored;
       el.flipY = (editDrag.startFlipY ?? false) !== mirrored;
       measureTextElement(el, width, height);
+      const fontInput = document.querySelector('[data-el-fontsize]');
+      if (fontInput) fontInput.value = String(Math.round(el.fontSize * height));
       if (!centerBased) {
         centerLocalX = anchorX + (mirrored ? -sx : sx) * el.rx * width;
         centerLocalY = anchorY + (mirrored ? -sy : sy) * el.ry * height;
@@ -1520,7 +1726,45 @@ const endCanvasEdit = (event) => {
   if (editPointerId === null || event.pointerId !== editPointerId) return false;
   editPointerId = null;
   editDrag = null;
+  const changed = state.dragChanged;
+  state.draggingElement = false;
+  state.dragChanged = false;
+  if (changed) {
+    // 恢复全精度点阵并同步面板最终数值
+    markCreativeContentChanged();
+  } else {
+    updateElementPanel();
+  }
   return true;
+};
+
+const setCanvasEditMode = (enabled) => {
+  if (enabled && !isCreateMode()) return;
+  if (state.canvasEditMode === enabled) return;
+  state.canvasEditMode = enabled;
+  state.draggingElement = false;
+  state.dragChanged = false;
+  editDrag = null;
+  editPointerId = null;
+  document.body.classList.toggle('canvas-edit-mode', enabled);
+  const button = document.querySelector('[data-canvas-edit]');
+  if (button) {
+    button.classList.toggle('is-active', enabled);
+    button.setAttribute('aria-pressed', String(enabled));
+  }
+  if (canvas?.parentElement) canvas.parentElement.style.cursor = '';
+  if (enabled) selectElement(null);
+  markCreativeContentChanged();
+  if (!enabled) resetView();
+};
+
+// 画布尺寸编辑模式下，Enter / Esc 统一退出；若正在输入宽高，先提交数值
+const exitCanvasEditByKeyboard = () => {
+  const active = document.activeElement;
+  if (active?.matches?.('[data-canvas-size]')) {
+    active.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  setCanvasEditMode(false);
 };
 
 // 悬停光标：元素/手柄用抓取光标，缩放手柄按朝向显示横竖/对角箭头
@@ -1532,6 +1776,12 @@ const getCanvasHoverCursor = (event) => {
   const height = dims.height;
   const grab = 9 / Math.max(0.05, p.scale);
   const selected = getSelectedElement();
+
+  if (state.canvasEditMode) {
+    const handle = getCanvasEditHandles(width, height)
+      .find((item) => distanceBetween(p, item) <= grab);
+    return handle ? getResizeCursor(0, handle.axis, handle.sx, handle.sy) : '';
+  }
 
   if (selected) {
     if (selected.type === 'gradient') {
@@ -1722,6 +1972,13 @@ const applyMode = (mode) => {
   state.selectedElementId = null;
   state.playing = false;
   state.exportStatus = '';
+  if (state.canvasEditMode) {
+    state.canvasEditMode = false;
+    document.body.classList.remove('canvas-edit-mode');
+    const canvasEditButton = document.querySelector('[data-canvas-edit]');
+    canvasEditButton?.classList.remove('is-active');
+    canvasEditButton?.setAttribute('aria-pressed', 'false');
+  }
   setMediaPlayback(false);
   if (mode === 'image') {
     state.creativeCanvas = null;
@@ -2208,7 +2465,7 @@ const showConfirm = (message, opts = {}) => new Promise((resolve) => {
   cancel.addEventListener('click', () => cleanup(false));
 });
 
-const APP_VERSION = 'build 4601';
+const APP_VERSION = 'build 4615';
 
 // 单按钮提示弹窗（权限被拒绝等）
 const showAlert = (message, title = '提示') => new Promise((resolve) => {
@@ -2331,6 +2588,9 @@ const resetStaticParams = () => {
   state.canvasRes = 1000;
   state.canvasPadding = false;
   if (isCreateMode()) {
+    const oldW = state.canvasW;
+    const oldH = state.canvasH;
+    resizeElementsForCanvasChange(oldW, oldH, 1000, 1000, 0, 0);
     state.canvasW = 1000;
     state.canvasH = 1000;
     state.creativeRevision += 1;
@@ -2585,6 +2845,7 @@ const getPointSetSignature = (width, height, offsetX = 0, offsetY = 0) => [
 // ==================== 半调核心：构建点集 ====================
 // 降采样 → 读取像素亮度 → 计算强度（含阈值/对比/暗部/亮部细节曲线） → 旋转
 const buildPointSet = (source, width, height, offsetX = 0, offsetY = 0) => {
+  // 拖拽期间也不降低点阵密度，保持与松手后完全一致的波点外观
   const step = state.step;
   const columns = Math.ceil(width / step);
   const rows = Math.ceil(height / step);
@@ -2598,12 +2859,30 @@ const buildPointSet = (source, width, height, offsetX = 0, offsetY = 0) => {
   sampleContext.clearRect(0, 0, columns, rows);
   sampleContext.imageSmoothingEnabled = true;
   sampleContext.imageSmoothingQuality = 'high';
-
   const fit = getFit(source, columns, rows);
   sampleContext.drawImage(source, fit.x, fit.y, fit.width, fit.height);
 
   // 2) 读取所有采样点的像素值
   const pixels = sampleContext.getImageData(0, 0, columns, rows).data;
+
+  // 创造模式下贴边的元素在缩小采样时，最外圈会和透明区域混合而变淡。
+  // 这里额外读取源图最外两格的原始像素，边缘格点改用原始像素采样。
+  let edgePixels = null;
+  if (isCreateMode() && source.width > 0 && source.height > 0) {
+    const edgeContext = source.getContext('2d', { willReadFrequently: true });
+    const stripW = Math.max(1, Math.ceil((source.width / columns) * 2));
+    const stripH = Math.max(1, Math.ceil((source.height / rows) * 2));
+    edgePixels = {
+      left: edgeContext.getImageData(0, 0, stripW, source.height).data,
+      right: edgeContext.getImageData(source.width - stripW, 0, stripW, source.height).data,
+      top: edgeContext.getImageData(0, 0, source.width, stripH).data,
+      bottom: edgeContext.getImageData(0, source.height - stripH, source.width, stripH).data,
+      stripW,
+      stripH,
+      sourceWidth: source.width,
+      sourceHeight: source.height
+    };
+  }
 
   // 3) 预计算旋转三角函数（整体网格旋转）
   const rotRad = state.rotation * Math.PI / 180;
@@ -2647,13 +2926,34 @@ const buildPointSet = (source, width, height, offsetX = 0, offsetY = 0) => {
       const sc = Math.max(0, Math.min(columns - 1, Math.floor(ox / (width / columns))));
       const sr = Math.max(0, Math.min(rows - 1, Math.floor(oy / (height / rows))));
 
-      const index = (sr * columns + sc) * 4;
-      const alpha = pixels[index + 3] / 255;
+      let pixelData = pixels;
+      let index = (sr * columns + sc) * 4;
+      // 贴近画布边缘的两格改用源图像素，避免缩小采样时边缘与透明区域混合变淡
+      if (edgePixels && (sc < 2 || sc >= columns - 2 || sr < 2 || sr >= rows - 2)) {
+        const sx = Math.max(0, Math.min(edgePixels.sourceWidth - 1,
+          Math.floor(((sc + 0.5) / columns) * edgePixels.sourceWidth)));
+        const sy = Math.max(0, Math.min(edgePixels.sourceHeight - 1,
+          Math.floor(((sr + 0.5) / rows) * edgePixels.sourceHeight)));
+        if (sr < 2) {
+          pixelData = edgePixels.top;
+          index = (sy * edgePixels.sourceWidth + sx) * 4;
+        } else if (sr >= rows - 2) {
+          pixelData = edgePixels.bottom;
+          index = ((sy - (edgePixels.sourceHeight - edgePixels.stripH)) * edgePixels.sourceWidth + sx) * 4;
+        } else if (sc < 2) {
+          pixelData = edgePixels.left;
+          index = (sy * edgePixels.stripW + sx) * 4;
+        } else if (sc >= columns - 2) {
+          pixelData = edgePixels.right;
+          index = (sy * edgePixels.stripW + (sx - (edgePixels.sourceWidth - edgePixels.stripW))) * 4;
+        }
+      }
+      const alpha = pixelData[index + 3] / 255;
       if (alpha <= 0.01) continue;
 
-      const red = pixels[index];
-      const green = pixels[index + 1];
-      const blue = pixels[index + 2];
+      const red = pixelData[index];
+      const green = pixelData[index + 1];
+      const blue = pixelData[index + 2];
       // BT.709 标准亮度公式
       const luminance = (red * 0.2126 + green * 0.7152 + blue * 0.0722) / 255;
       const tone = state.invert ? luminance : 1 - luminance;
@@ -2719,7 +3019,8 @@ const invalidatePointSets = () => {
 // ==================== 绘制点集 ====================
 // 性能关键：使用 Path2D + batches 分桶，相同颜色/透明度/线宽的点聚合到同一个 Path2D，一次 fill/stroke
 // CHUNK=20000：单个 Path2D 过大时拆分成多个，避免浏览器卡顿
-const drawPointSet = (points, paper, ink, colourCtx) => {
+const drawPointSet = (points, paper, ink, colourCtx, opacity = 1) => {
+  // 预览时点阵步长变粗，但点大小保持正常，避免拖动时波点突然变大
   const baseRadius = state.step * 0.5 * state.scale;
   const shape = state.shape;
   const allowTransparency = state.allowTransparency;
@@ -2866,7 +3167,7 @@ const drawPointSet = (points, paper, ink, colourCtx) => {
   for (const batch of batches.values()) {
     context.fillStyle = batch.fillStr;
     context.strokeStyle = batch.fillStr;
-    context.globalAlpha = batch.alpha;
+    context.globalAlpha = batch.alpha * opacity;
 
     if (shape === 'dot' || shape === 'square' || shape === 'triangle') {
       for (const p of batch.paths) context.fill(p);
@@ -2945,6 +3246,8 @@ const buildRenderSignature = (width, height, ratio) => [
   state.detail, state.highlightDetail, state.invert,
   state.paper, state.ink, state.shadowInk, state.midInk, state.highlightInk,
   state.allowTransparency, state.texture, state.transparent,
+  state.canvasEditMode ? 1 : 0,
+  state.draggingElement ? 1 : 0,
   state.mode === 'create' ? state.creativeRevision : '',
   state.sources.map((s) => s.name).join('|')
 ].join(':');
@@ -2988,7 +3291,7 @@ const render = () => {
   if (canvas.style.height !== `${height}px`) canvas.style.height = `${height}px`;
   if (createMode) ensureOverlayViewport();
 
-  if (sizeChanged) resetView();
+  if (sizeChanged && !state.canvasEditMode) resetView();
 
   if (canvas.width !== deviceWidth || canvas.height !== deviceHeight) {
     canvas.width = deviceWidth;
@@ -3032,7 +3335,7 @@ const render = () => {
   rebuildPointSets(dims.contentW, dims.contentH, dims.offsetX, dims.offsetY);
 
   // 4) 绘制当前素材的点集
-  drawPointSet(state.pointSets[state.activeIndex] || [], paper, ink, colourCtx);
+  drawPointSet(state.pointSets[state.activeIndex] || [], paper, ink, colourCtx, state.canvasEditMode ? 0.6 : 1);
 
   context.globalAlpha = 1;
 
@@ -3739,14 +4042,23 @@ if (canvas && context) {
   loadSettingsFromStorage();
 
   let pendingRender = 0;
-  // 合并短时间内多次 render 调用（同一帧内只触发一次）
+  let lastRenderAt = 0;
+  // 合并短时间内多次 render 调用（同一帧内只触发一次）。
+  // 拖拽时限制渲染频率，避免大画布上每个 pointermove 都重建整张点阵；点阵密度保持一致。
   const scheduleRender = () => {
     if (pendingRender) return;
-    pendingRender = window.requestAnimationFrame(() => {
+    const run = () => {
       pendingRender = 0;
+      lastRenderAt = performance.now();
       render();
       if (state.playing) requestRenderLoop();
-    });
+    };
+    const area = state.canvasW * state.canvasH;
+    const interactiveDelay = area > 4_000_000 ? 45 : 30;
+    const delay = state.draggingElement
+      ? Math.max(0, interactiveDelay - (performance.now() - lastRenderAt))
+      : 0;
+    pendingRender = delay > 0 ? window.setTimeout(run, delay) : window.requestAnimationFrame(run);
   };
 
   window._scheduleRender = scheduleRender;
@@ -3827,9 +4139,22 @@ if (canvas && context) {
 
   canvasWrap.addEventListener('pointerdown', (event) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
+    // 画布尺寸编辑模式：只响应画布边框手柄，不选中元素、不平移
+    if (isCreateMode() && state.canvasEditMode) {
+      if (editPointerId === null && beginCanvasEdit(event)) {
+        editPointerId = event.pointerId;
+        state.draggingElement = true;
+        state.dragChanged = false;
+        canvasWrap.setPointerCapture(event.pointerId);
+        canvasWrap.style.cursor = editDragCursor;
+      }
+      return;
+    }
     // 创造模式：先尝试选中/拖拽元素或手柄，没命中再走平移
     if (isCreateMode() && editPointerId === null && beginCanvasEdit(event)) {
       editPointerId = event.pointerId;
+      state.draggingElement = true;
+      state.dragChanged = false;
       canvasWrap.setPointerCapture(event.pointerId);
       canvasWrap.style.cursor = editDragCursor;
       return;
@@ -3840,10 +4165,6 @@ if (canvas && context) {
   });
 
   canvasWrap.addEventListener('pointermove', (event) => {
-    if (editPointerId !== null && event.pointerId === editPointerId) {
-      updateCanvasEdit(event);
-      return;
-    }
     if (pointers.size === 0 && editPointerId === null && isCreateMode()) {
       canvasWrap.style.cursor = getCanvasHoverCursor(event);
     }
@@ -3932,7 +4253,30 @@ if (canvas && context) {
 
   canvasWrap.addEventListener('pointerup', endPointer);
   canvasWrap.addEventListener('pointercancel', endPointer);
-  canvasWrap.addEventListener('pointerleave', endPointer);
+  canvasWrap.addEventListener('pointerleave', (event) => {
+    // 按住手柄拖到画布外时，pointerleave 不应结束拖拽（window 上会继续跟踪）
+    if (editPointerId === event.pointerId) return;
+    endPointer(event);
+  });
+
+  // 手柄拖拽统一在 window 上跟踪：即使指针移出画布区域、或 pointer capture 未生效，也能继续
+  window.addEventListener('pointermove', (event) => {
+    if (editPointerId !== null && event.pointerId === editPointerId) {
+      updateCanvasEdit(event);
+    }
+  });
+  window.addEventListener('pointerup', (event) => {
+    if (editPointerId !== null && event.pointerId === editPointerId) {
+      endCanvasEdit(event);
+      if (canvasWrap) canvasWrap.style.cursor = '';
+    }
+  });
+  window.addEventListener('pointercancel', (event) => {
+    if (editPointerId !== null && event.pointerId === editPointerId) {
+      endCanvasEdit(event);
+      if (canvasWrap) canvasWrap.style.cursor = '';
+    }
+  });
 
   // 画布交互：双击 / Ctrl+0 重置视图
   canvasWrap.addEventListener('dblclick', () => {
@@ -4286,14 +4630,23 @@ if (canvas && context) {
   document.querySelectorAll('[data-canvas-size]').forEach((input) => {
     input.addEventListener('change', () => {
       const value = clamp(Math.round(Number(input.value) || 1000), ELEMENT_MIN_SIZE, ELEMENT_MAX_SIZE);
-      if (input.dataset.canvasSize === 'w') state.canvasW = value;
-      else state.canvasH = value;
+      const oldW = state.canvasW;
+      const oldH = state.canvasH;
+      const nextW = input.dataset.canvasSize === 'w' ? value : oldW;
+      const nextH = input.dataset.canvasSize === 'h' ? value : oldH;
+      resizeElementsForCanvasChange(oldW, oldH, nextW, nextH, 0, 0);
+      state.canvasW = nextW;
+      state.canvasH = nextH;
       input.value = String(value);
       invalidatePointSets();
       resetView();
       updateElementPanel();
       window._scheduleRender?.();
     });
+  });
+
+  document.querySelector('[data-canvas-edit]')?.addEventListener('click', () => {
+    setCanvasEditMode(!state.canvasEditMode);
   });
 
   // 全局点击/Esc：点击外部或按 Esc 关闭所有弹层
@@ -4313,13 +4666,22 @@ if (canvas && context) {
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      if (menuPopover && !menuPopover.hasAttribute('hidden')) closeMenu();
-      if (exportPopover && !exportPopover.hasAttribute('hidden')) closeExportMenu();
-      if (utilMenuPopover && !utilMenuPopover.hasAttribute('hidden')) closeUtilMenu();
-      if (addPopover && !addPopover.hasAttribute('hidden')) closeAddMenu();
-      if (isCreateMode() && state.selectedElementId) selectElement(null);
+      if (state.canvasEditMode && !document.querySelector('.confirm-overlay')) {
+        e.preventDefault();
+        exitCanvasEditByKeyboard();
+      } else {
+        if (menuPopover && !menuPopover.hasAttribute('hidden')) closeMenu();
+        if (exportPopover && !exportPopover.hasAttribute('hidden')) closeExportMenu();
+        if (utilMenuPopover && !utilMenuPopover.hasAttribute('hidden')) closeUtilMenu();
+        if (addPopover && !addPopover.hasAttribute('hidden')) closeAddMenu();
+        if (isCreateMode() && state.selectedElementId) selectElement(null);
+      }
     }
-    if ((e.key === 'Delete' || e.key === 'Backspace') && isCreateMode()) {
+    if (e.key === 'Enter' && state.canvasEditMode && !document.querySelector('.confirm-overlay')) {
+      e.preventDefault();
+      exitCanvasEditByKeyboard();
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && isCreateMode() && !state.canvasEditMode) {
       const tag = document.activeElement?.tagName;
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
       if (!typing && !document.querySelector('.confirm-overlay') && state.selectedElementId) {
@@ -4349,7 +4711,14 @@ if (canvas && context) {
   }
 
   // PNG 导出：直接用 canvas.toDataURL，最简单
+  const leaveCanvasEditForExport = () => {
+    if (!state.canvasEditMode) return;
+    setCanvasEditMode(false);
+    render();
+  };
+
   downloadPngButton?.addEventListener('click', () => {
+    leaveCanvasEditForExport();
     if (!isCreateMode() && state.sources.length === 0) {
       setExportStatus('请先上传或加载素材后再导出。');
       clearExportStatusSoon();
@@ -4364,14 +4733,17 @@ if (canvas && context) {
   });
 
   downloadWebmButton?.addEventListener('click', () => {
+    leaveCanvasEditForExport();
     void exportWebm();
   });
 
   downloadGifButton?.addEventListener('click', () => {
+    leaveCanvasEditForExport();
     void exportGif();
   });
 
   downloadSvgButton?.addEventListener('click', () => {
+    leaveCanvasEditForExport();
     exportSvg();
   });
 

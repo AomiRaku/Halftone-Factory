@@ -156,6 +156,18 @@ button:focus-visible, input:focus-visible {
   position: relative;
 }
 
+.menu-icon-elements {
+  display: none;
+}
+
+body.mode-create .menu-icon-elements {
+  display: block;
+}
+
+body.mode-create .menu-icon-sources {
+  display: none;
+}
+
 .btn-menu {
   gap: 4px;
 }
@@ -982,6 +994,54 @@ html.panel-collapsed .btn-panel-toggle .icon-collapsed { display: block; }
   display: flex;
   align-items: baseline;
   gap: 6px;
+}
+
+.canvas-edit-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  margin-left: auto;
+  background: transparent;
+  color: var(--text-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+body.mode-create .canvas-edit-btn {
+  display: inline-flex;
+}
+
+.canvas-edit-btn:hover {
+  color: var(--text-1);
+  background: var(--bg-3);
+  border-color: var(--border-1);
+}
+
+body.canvas-edit-mode .canvas-edit-btn {
+  color: var(--accent);
+  background: var(--accent-dim);
+  border-color: var(--accent-mid);
+}
+
+/* 编辑画布尺寸时，除宽高外全部禁用并置灰 */
+body.canvas-edit-mode .panel-tabs,
+body.canvas-edit-mode .panel-section:not([aria-label="画布"]),
+body.canvas-edit-mode .canvas-size .element-color-row,
+body.canvas-edit-mode .panel-section[aria-label="画布"] .toggle-group,
+body.canvas-edit-mode .btn-reset-params,
+body.canvas-edit-mode .topbar-left .add-element-wrap,
+body.canvas-edit-mode .topbar-left > .menu-wrap {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+body.canvas-edit-mode .topbar-left .add-element-wrap,
+body.canvas-edit-mode .topbar-left > .menu-wrap {
+  filter: grayscale(1);
 }
 
 .toggle-compact {
