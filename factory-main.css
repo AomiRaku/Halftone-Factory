@@ -1819,8 +1819,8 @@ body.canvas-edit-mode .topbar-right .element-menu-wrap {
   inset: 0;
   z-index: 4;
   pointer-events: none;
-  --scrollbar-track: rgba(0, 0, 0, 0.5);
-  --scrollbar-corner: rgba(0, 0, 0, 0.35);
+  --scrollbar-track: var(--bg-1);
+  --scrollbar-corner: var(--border-2);
 }
 
 .canvas-scrollbar {
@@ -1852,6 +1852,88 @@ body.canvas-edit-mode .topbar-right .element-menu-wrap {
   width: 12px;
 }
 
+.canvas-scrollbar-arrow {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-4);
+  cursor: default;
+  appearance: none;
+  touch-action: none;
+  user-select: none;
+}
+
+.canvas-scrollbar-arrow::before {
+  content: '';
+  width: 0;
+  height: 0;
+}
+
+.canvas-scrollbar-arrow:hover {
+  color: var(--text-3);
+}
+
+.canvas-scrollbar-arrow:disabled {
+  opacity: 0.3;
+}
+
+.canvas-scrollbar-x .canvas-scrollbar-arrow {
+  top: 0;
+  bottom: 0;
+  width: 14px;
+}
+
+.canvas-scrollbar-x .canvas-scrollbar-arrow.is-start {
+  left: 0;
+}
+
+.canvas-scrollbar-x .canvas-scrollbar-arrow.is-end {
+  right: 0;
+}
+
+.canvas-scrollbar-x .canvas-scrollbar-arrow.is-start::before {
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-right: 5px solid currentColor;
+}
+
+.canvas-scrollbar-x .canvas-scrollbar-arrow.is-end::before {
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 5px solid currentColor;
+}
+
+.canvas-scrollbar-y .canvas-scrollbar-arrow {
+  left: 0;
+  right: 0;
+  height: 14px;
+}
+
+.canvas-scrollbar-y .canvas-scrollbar-arrow.is-start {
+  top: 0;
+}
+
+.canvas-scrollbar-y .canvas-scrollbar-arrow.is-end {
+  bottom: 0;
+}
+
+.canvas-scrollbar-y .canvas-scrollbar-arrow.is-start::before {
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-bottom: 5px solid currentColor;
+}
+
+.canvas-scrollbar-y .canvas-scrollbar-arrow.is-end::before {
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid currentColor;
+}
+
 /* 固定角落方块：仅一条轨道时也保留，避免轨道长度随轴变化 */
 .canvas-scrollbar-corner {
   position: absolute;
@@ -1871,14 +1953,14 @@ body.canvas-edit-mode .topbar-right .element-menu-wrap {
 
 .canvas-scrollbar-thumb {
   position: absolute;
-  background: var(--bg-4);
+  background: var(--text-4);
   border-radius: 999px;
   cursor: default;
   touch-action: none;
 }
 
 .canvas-scrollbar-thumb:hover {
-  background: var(--border-2);
+  background: var(--text-3);
 }
 
 .canvas-scrollbar-x .canvas-scrollbar-thumb {

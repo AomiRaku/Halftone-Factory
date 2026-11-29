@@ -2616,7 +2616,7 @@ const showConfirm = (message, opts = {}) => new Promise((resolve) => {
   cancel.addEventListener('click', () => cleanup(false));
 });
 
-const APP_VERSION = 'build 5195';
+const APP_VERSION = 'build 5203';
 
 // 单按钮提示弹窗（权限被拒绝等）
 const showAlert = (message, title = '提示') => new Promise((resolve) => {
@@ -3403,7 +3403,8 @@ const drawPointSet = (points, paper, ink, colourCtx, opacity = 1) => {
 };
 
 // ==================== 视图控制 ====================
-const CANVAS_SCROLLBAR_GUTTER = 16;
+const CANVAS_SCROLLBAR_GUTTER = 80;
+const CANVAS_SCROLLBAR_ARROW = 14;
 
 const updateCanvasScrollbars = () => {
   if (!canvas || !canvasScrollbarX || !canvasScrollbarY) return;
@@ -3426,16 +3427,21 @@ const updateCanvasScrollbars = () => {
     track.classList.toggle('is-visible', visible);
     if (!visible) return;
     const trackSize = axis === 'x' ? track.clientWidth : track.clientHeight;
-    const thumbSize = Math.max(24, trackSize * (viewportSize / contentSize));
-    const travel = Math.max(0, trackSize - thumbSize);
+    const usable = Math.max(0, trackSize - CANVAS_SCROLLBAR_ARROW * 2);
+    const thumbSize = Math.min(usable, Math.max(16, usable * (viewportSize / contentSize)));
+    const travel = Math.max(0, usable - thumbSize);
     const scroll = clamp(CANVAS_SCROLLBAR_GUTTER - viewOffset, 0, overflow);
     const pos = overflow > 0 ? (scroll / overflow) * travel : 0;
+    const startArrow = track.querySelector('[data-scroll-arrow="-1"]');
+    const endArrow = track.querySelector('[data-scroll-arrow="1"]');
+    if (startArrow) startArrow.disabled = scroll <= 0.5;
+    if (endArrow) endArrow.disabled = scroll >= overflow - 0.5;
     if (axis === 'x') {
       thumb.style.width = `${thumbSize}px`;
-      thumb.style.transform = `translateX(${pos}px)`;
+      thumb.style.transform = `translateX(${CANVAS_SCROLLBAR_ARROW + pos}px)`;
     } else {
       thumb.style.height = `${thumbSize}px`;
-      thumb.style.transform = `translateY(${pos}px)`;
+      thumb.style.transform = `translateY(${CANVAS_SCROLLBAR_ARROW + pos}px)`;
     }
   };
 
@@ -4458,8 +4464,9 @@ if (canvas && context) {
     event.preventDefault();
     event.stopPropagation();
     const trackSize = axis === 'x' ? track.clientWidth : track.clientHeight;
+    const usable = Math.max(0, trackSize - CANVAS_SCROLLBAR_ARROW * 2);
     const thumbSize = axis === 'x' ? thumb.offsetWidth : thumb.offsetHeight;
-    const travel = Math.max(0, trackSize - thumbSize);
+    const travel = Math.max(0, usable - thumbSize);
     const viewOffset = axis === 'x' ? state.viewX : state.viewY;
     canvasScrollDrag = {
       axis,
@@ -4484,6 +4491,71 @@ if (canvas && context) {
   };
   bindCanvasScrollbar('x', canvasScrollbarX);
   bindCanvasScrollbar('y', canvasScrollbarY);
+
+  // 轨道两端箭头：按住连续平滑滚动
+  let arrowScrollFrame = 0;
+  let arrowScrollState = null;
+
+  const stopArrowScroll = () => {
+    if (arrowScrollFrame) cancelAnimationFrame(arrowScrollFrame);
+    arrowScrollFrame = 0;
+    arrowScrollState = null;
+  };
+
+  const scrollCanvasByArrow = (axis, direction, dt) => {
+    const wrap = canvas?.parentElement;
+    if (!wrap) return false;
+    const dims = getCanvasDimensions(null);
+    const viewportSize = axis === 'x' ? wrap.clientWidth : wrap.clientHeight;
+    const contentSize = (axis === 'x' ? dims.width : dims.height) * state.viewScale;
+    const rawOverflow = contentSize - viewportSize;
+    if (rawOverflow <= 0.5) return false;
+    const minView = -(rawOverflow + CANVAS_SCROLLBAR_GUTTER);
+    const maxView = CANVAS_SCROLLBAR_GUTTER;
+    const current = axis === 'x' ? state.viewX : state.viewY;
+    const speed = 480;
+    const step = clamp(speed * dt, 4, 12);
+    const next = clamp(current - direction * step, minView, maxView);
+    if (Math.abs(next - current) < 0.1) return false;
+    if (axis === 'x') state.viewX = next;
+    else state.viewY = next;
+    applyView();
+    return true;
+  };
+
+  const startArrowScroll = (axis, direction, event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    stopArrowScroll();
+    const state = { last: performance.now() };
+    arrowScrollState = state;
+    const tick = (now) => {
+      if (arrowScrollState !== state) return;
+      const dt = Math.min(0.05, Math.max(0, (now - state.last) / 1000));
+      state.last = now;
+      if (scrollCanvasByArrow(axis, direction, dt)) {
+        arrowScrollFrame = requestAnimationFrame(tick);
+      } else {
+        stopArrowScroll();
+      }
+    };
+    arrowScrollFrame = requestAnimationFrame(tick);
+  };
+
+  document.querySelectorAll('[data-scroll-arrow]').forEach((arrow) => {
+    arrow.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      const track = arrow.closest('.canvas-scrollbar');
+      if (!track) return;
+      const axis = track.classList.contains('canvas-scrollbar-x') ? 'x' : 'y';
+      arrow.setPointerCapture?.(event.pointerId);
+      startArrowScroll(axis, Number(arrow.dataset.scrollArrow), event);
+    });
+  });
+
+  window.addEventListener('pointerup', stopArrowScroll);
+  window.addEventListener('pointercancel', stopArrowScroll);
+  window.addEventListener('blur', stopArrowScroll);
 
   window.addEventListener('pointermove', (event) => {
     if (!canvasScrollDrag) return;
