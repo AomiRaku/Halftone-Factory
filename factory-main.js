@@ -2465,7 +2465,7 @@ const showConfirm = (message, opts = {}) => new Promise((resolve) => {
   cancel.addEventListener('click', () => cleanup(false));
 });
 
-const APP_VERSION = 'build 4617';
+const APP_VERSION = 'build 4622';
 
 // 单按钮提示弹窗（权限被拒绝等）
 const showAlert = (message, title = '提示') => new Promise((resolve) => {
@@ -4151,6 +4151,25 @@ if (canvas && context) {
   updatePlayButton();
 
   const canvasWrap = canvas.parentElement;
+
+  // 把导入图像/添加元素、素材/元素列表移到顶栏右侧操作区
+  const topbarLeft = document.querySelector('.topbar-left');
+  const topbarRight = document.querySelector('.topbar-right');
+  if (topbarLeft && topbarRight) {
+    const desktopUpload = topbarLeft.querySelector('.btn-upload--desktop');
+    const addWrap = topbarLeft.querySelector('.add-element-wrap');
+    const elementWrap = topbarLeft.querySelector('.menu-wrap:not(.add-element-wrap)');
+    const mobileUpload = topbarRight.querySelector('.btn-upload--mobile');
+    const exportWrap = topbarRight.querySelector('.export-menu-wrap');
+    const panelToggle = topbarRight.querySelector('.btn-panel-toggle');
+    if (desktopUpload && mobileUpload) topbarRight.insertBefore(desktopUpload, mobileUpload);
+    if (addWrap && exportWrap) topbarRight.insertBefore(addWrap, exportWrap);
+    if (elementWrap && exportWrap) topbarRight.insertBefore(elementWrap, exportWrap);
+    if (panelToggle) topbarLeft.appendChild(panelToggle);
+    addWrap?.classList.add('is-right');
+    elementWrap?.classList.add('is-right');
+    topbarLeft.querySelector('.topbar-divider')?.remove();
+  }
 
   // overlay 跟随预览区尺寸变化（面板折叠、窗口缩放等）
   if (typeof ResizeObserver !== 'undefined') {

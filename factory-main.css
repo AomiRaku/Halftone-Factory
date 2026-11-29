@@ -158,6 +158,8 @@ button:focus-visible, input:focus-visible {
 
 .menu-icon-elements {
   display: none;
+  width: 16px;
+  height: 16px;
 }
 
 body.mode-create .menu-icon-elements {
@@ -365,6 +367,16 @@ body.mode-create .menu-icon-sources {
   min-width: 96px;
   top: calc(100% + 6px);
   transform-origin: top right;
+}
+
+/* 添加元素 / 素材列表移到右侧后，弹层保持可读宽度；添加元素菜单更紧凑 */
+.add-element-wrap.is-right .menu-popover {
+  min-width: 200px;
+  width: 200px;
+}
+
+.element-menu-wrap.is-right .menu-popover {
+  min-width: 260px;
 }
 
 .export-menu-wrap .chev-icon {
@@ -783,6 +795,18 @@ body.mode-create .menu-icon-sources {
   color: var(--text-2);
   border: 1px solid transparent;
 }
+
+.btn.btn-accent-ghost {
+  background: transparent;
+  color: var(--accent);
+  border-color: transparent;
+}
+
+.btn.btn-accent-ghost:hover {
+  background: var(--accent-dim);
+  color: var(--accent);
+  border-color: transparent;
+}
 .btn-ghost:hover {
   background: var(--bg-3);
   color: var(--text-1);
@@ -1033,14 +1057,14 @@ body.canvas-edit-mode .panel-section:not([aria-label="画布"]),
 body.canvas-edit-mode .canvas-size .element-color-row,
 body.canvas-edit-mode .panel-section[aria-label="画布"] .toggle-group,
 body.canvas-edit-mode .btn-reset-params,
-body.canvas-edit-mode .topbar-left .add-element-wrap,
-body.canvas-edit-mode .topbar-left > .menu-wrap {
+body.canvas-edit-mode .topbar-right .add-element-wrap,
+body.canvas-edit-mode .topbar-right .element-menu-wrap {
   opacity: 0.4;
   pointer-events: none;
 }
 
-body.canvas-edit-mode .topbar-left .add-element-wrap,
-body.canvas-edit-mode .topbar-left > .menu-wrap {
+body.canvas-edit-mode .topbar-right .add-element-wrap,
+body.canvas-edit-mode .topbar-right .element-menu-wrap {
   filter: grayscale(1);
 }
 
@@ -1704,7 +1728,7 @@ body.mode-create .canvas-wrap { cursor: default; }
 }
 
 /* ==================== 创造模式 ==================== */
-.mode-switch { flex-shrink: 0; }
+.mode-switch { flex-shrink: 0; margin-left: 4px; }
 .mode-switch button { padding: 6px 10px; }
 
 .add-element-wrap { display: none; }
@@ -1893,8 +1917,14 @@ body.mode-create .canvas-size[data-mode-panel="create"] { display: flex; }
   }
 
   .topbar-left { gap: 6px; }
-  .topbar-right { width: 100%; flex-wrap: wrap; gap: 4px; }
+  .topbar-right { width: 100%; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
   .topbar-right .btn-panel-toggle { margin-right: auto; }
+
+  .topbar-right .add-element-wrap.is-right .menu-popover {
+    width: 200px !important;
+    min-width: 200px !important;
+    max-width: 200px !important;
+  }
 
   .btn { height: 26px; padding: 0 8px; font-size: 11px; }
 
