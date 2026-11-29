@@ -824,6 +824,17 @@ body.mode-create .menu-icon-sources {
   color: var(--accent);
   border-color: transparent;
 }
+
+.btn.btn-accent-ghost[aria-expanded="true"] {
+  background: var(--accent-dim);
+  color: var(--accent);
+  border-color: transparent;
+}
+
+.btn.btn-ghost[aria-expanded="true"] {
+  background: var(--bg-3);
+  color: var(--text-1);
+}
 .btn-ghost:hover {
   background: var(--bg-3);
   color: var(--text-1);
@@ -1628,6 +1639,11 @@ body.canvas-edit-mode .topbar-right .element-menu-wrap {
   left: auto;
   right: 3px;
   transform: none;
+}
+
+/* 悬停 0.4s 后再显示提示气泡 */
+.hint:hover .hint-bubble {
+  transition-delay: 0.4s;
 }
 
 .play-btn {
