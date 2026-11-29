@@ -1456,6 +1456,12 @@ body.canvas-edit-mode .topbar-right .element-menu-wrap {
   outline: none;
 }
 
+/* 紧凑开关保留上下内边距维持行高，去掉左右内边距让轨道真正右对齐 */
+.toggle.toggle-compact {
+  padding: 6px 0;
+  gap: 0;
+}
+
 .toggle-track {
   position: relative;
   width: 28px;
