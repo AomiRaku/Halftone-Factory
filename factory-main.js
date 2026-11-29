@@ -123,14 +123,15 @@ const state = {
   // --- 功能开关 ---
   experimental: false,
   sliderAntiMistouch: false,
-  loadDemoOnStart: true
+  loadDemoOnStart: true,
+  startMode: 'image'       // 启动时的模式：'image' | 'create'
 };
 
 // ==================== 设置持久化 ====================
 // 持久化 key 名 + 需要持久化的 state 字段列表
 // 后续在设置页新增的开关，只需把字段名追加到这个数组即可自动参与存读
 const SETTINGS_STORAGE_KEY = 'halftone-factory:settings:v1';
-const SETTING_KEYS = ['experimental', 'sliderAntiMistouch', 'loadDemoOnStart'];
+const SETTING_KEYS = ['experimental', 'sliderAntiMistouch', 'loadDemoOnStart', 'startMode'];
 const WELCOME_SHOWN_KEY = 'halftone-factory:welcome:shown:v1';
 
 const showWelcome = () => {
@@ -176,6 +177,7 @@ const loadSettingsFromStorage = () => {
         state[key] = saved[key];
       }
     }
+    if (state.startMode !== 'image' && state.startMode !== 'create') state.startMode = 'image';
   } catch (_) { /* 损坏或旧版本格式则忽略 */ }
 };
 
@@ -428,6 +430,20 @@ const nextElementId = () => `el-${++elementSeq}`;
 
 const SHAPE_NAMES = { circle: '圆形', square: '方形', polygon: '多边形' };
 
+const ELEMENT_TYPE_ICONS = {
+  gradient: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 20V4h5.712v16zm7.096-14.23V4h1.77v1.77zm1.77 1.788V5.769h1.788v1.789zm1.788-1.789V4h1.769v1.77zm3.558 0V4h1.769v1.77zm-1.789 1.789V5.769h1.789v1.789zm-5.327 1.769v-1.77h1.77v1.77zm3.558 0v-1.77h1.769v1.77zm3.558 0v-1.77h1.769v1.77zm-5.346 1.789V9.327h1.788v1.789zm3.557 0V9.327h1.789v1.789zm-5.327 1.769v-1.77h1.77v1.77zm3.558 0v-1.77h1.769v1.77zm3.558 0v-1.77h1.769v1.77zm-5.346 1.788v-1.788h1.788v1.788zm3.557 0v-1.788h1.789v1.788zm-5.327 1.77v-1.77h1.77v1.77zm3.558 0v-1.77h1.769v1.77zm3.558 0v-1.77h1.769v1.77zm-5.346 1.788v-1.789h1.788v1.789zm3.557 0v-1.789h1.789v1.789zM11.096 20v-1.77h1.77V20zm3.558 0v-1.77h1.769V20zm3.558 0v-1.77h1.769V20z"/></svg>',
+  circle: '<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/></svg>',
+  square: '<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/></svg>',
+  polygon: '<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 2.2l5.1 2.9v5.8L8 13.8l-5.1-2.9V5.1z"/></svg>',
+  text: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h10M8 3v10M5.8 13h4.4"/></svg>'
+};
+
+const setElementTypeIcon = (kind) => {
+  const target = document.querySelector('[data-element-type-icon]');
+  if (!target) return;
+  target.innerHTML = ELEMENT_TYPE_ICONS[kind] || '';
+};
+
 const createShapeElement = (shape) => {
   const index = state.elements.filter((el) => el.type === 'shape' && el.shape === shape).length + 1;
   return {
@@ -444,6 +460,171 @@ const createShapeElement = (shape) => {
     softness: 0,
     sides: 6
   };
+};
+
+// ---- 文本元素 ----
+const DEFAULT_FONT_STACK = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif';
+const getFontStack = (family) => {
+  if (!family || family === 'system') return DEFAULT_FONT_STACK;
+  const clean = String(family).replace(/"/g, '');
+  return `"${clean}", ${DEFAULT_FONT_STACK}`;
+};
+const getTextFontSize = (el, height) => Math.max(1, (el.fontSize ?? 0.08) * height);
+const getTextFont = (el, height) => `${getTextFontSize(el, height)}px ${getFontStack(el.fontFamily)}`;
+
+let textMeasureCtx = null;
+const getTextMeasureCtx = () => {
+  if (!textMeasureCtx) {
+    const measureCanvas = document.createElement('canvas');
+    measureCanvas.width = 8;
+    measureCanvas.height = 8;
+    textMeasureCtx = measureCanvas.getContext('2d');
+  }
+  return textMeasureCtx;
+};
+
+// 无边界多行文本：宽度取最长一行，高度按行数计算，不自动换行
+const measureTextElement = (el, width, height) => {
+  const ctx = getTextMeasureCtx();
+  const fontSize = getTextFontSize(el, height);
+  ctx.font = getTextFont(el, height);
+  const lines = String(el.text ?? '').split('\n');
+  let maxWidth = 1;
+  for (const line of lines) maxWidth = Math.max(maxWidth, ctx.measureText(line).width);
+  const lineHeight = fontSize * 1.25;
+  const totalHeight = fontSize + (lines.length - 1) * lineHeight;
+  el.rx = Math.max(0.002, (maxWidth / 2 + fontSize * 0.06) / width);
+  el.ry = Math.max(0.002, (totalHeight / 2 + fontSize * 0.04) / height);
+};
+
+const createTextElement = (x, y) => {
+  const index = state.elements.filter((el) => el.type === 'text').length + 1;
+  return {
+    id: nextElementId(),
+    type: 'text',
+    name: `文本 ${index}`,
+    text: '文本',
+    fontFamily: 'system',
+    fontSize: 0.08,
+    x,
+    y,
+    rx: 0.05,
+    ry: 0.03,
+    rotation: 0,
+    density: 1,
+    softness: 0,
+    flipX: false,
+    flipY: false
+  };
+};
+
+// 读取本机字体：Chromium 系可用，权限被拒绝时静默失败
+let localFontsLoading = false;
+let fontPermissionDeniedDialogOpen = false;
+let fontLoadButtonVisible = true;
+
+const setFontLoadButtonHidden = (hidden) => {
+  fontLoadButtonVisible = !hidden;
+  const btn = document.querySelector('[data-el-font-load]');
+  if (btn) btn.hidden = hidden;
+  const row = document.querySelector('[data-el-row="fontAuth"]');
+  if (row) {
+    const selected = getSelectedElement();
+    row.hidden = hidden || !selected || selected.type !== 'text';
+  }
+};
+
+const queryLocalFontPermissionState = async () => {
+  if (typeof navigator.permissions?.query !== 'function') return null;
+  try {
+    return (await navigator.permissions.query({ name: 'local-fonts' })).state;
+  } catch (_) {
+    return null;
+  }
+};
+
+const loadLocalFonts = async (userInitiated = false) => {
+  if (typeof window.queryLocalFonts !== 'function') return false;
+  // 已拒绝时浏览器可能不再抛出 NotAllowedError（或直接返回空），点击前先确认权限状态
+  if (userInitiated) {
+    const state = await queryLocalFontPermissionState();
+    if (state === 'denied') {
+      showFontPermissionDenied();
+      return false;
+    }
+  }
+  if (localFontsLoading) return false;
+  localFontsLoading = true;
+  try {
+    const fonts = await window.queryLocalFonts();
+    // 首次申请被拒绝时，部分浏览器会返回空数组而不是抛错；这里再确认一次状态
+    if (userInitiated) {
+      const state = await queryLocalFontPermissionState();
+      if (state === 'denied' || (fonts.length === 0 && state !== 'granted')) {
+        showFontPermissionDenied();
+        return false;
+      }
+    }
+    const select = document.querySelector('[data-el-font]');
+    if (!select) return false;
+    const families = [...new Set(fonts.map((font) => font.family).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    for (const family of families) {
+      if ([...select.options].some((option) => option.value === family)) continue;
+      const option = document.createElement('option');
+      option.value = family;
+      option.textContent = family;
+      select.appendChild(option);
+    }
+    setFontLoadButtonHidden(true);
+    return true;
+  } catch (error) {
+    // 启动时自动读取失败保持静默；只有用户主动点击按钮被拒绝才提示
+    const state = userInitiated ? await queryLocalFontPermissionState() : null;
+    if (userInitiated && (state === 'denied' || error?.name === 'NotAllowedError' || error?.name === 'SecurityError')) {
+      showFontPermissionDenied();
+    } else {
+      console.warn('读取本机字体失败', error);
+    }
+    return false;
+  } finally {
+    localFontsLoading = false;
+  }
+};
+
+// 启动时检查本机字体授权：已授权就静默读取并隐藏按钮；未授权才显示按钮
+const syncLocalFontAccess = async () => {
+  if (typeof window.queryLocalFonts !== 'function') {
+    setFontLoadButtonHidden(true);
+    return;
+  }
+  if (typeof navigator.permissions?.query !== 'function') {
+    setFontLoadButtonHidden(false);
+    return;
+  }
+  let status;
+  try {
+    status = await navigator.permissions.query({ name: 'local-fonts' });
+  } catch (_) {
+    setFontLoadButtonHidden(false);
+    return;
+  }
+  const apply = async () => {
+    if (status.state !== 'granted') {
+      // 启动时只显示按钮，不弹窗；拒绝提示只在用户点击按钮时出现
+      setFontLoadButtonHidden(false);
+      return;
+    }
+    // 已授权：先隐藏按钮，再尝试自动读取；若浏览器仍要求用户手势，首次交互时重试
+    setFontLoadButtonHidden(true);
+    const ok = await loadLocalFonts();
+    if (!ok && typeof window.queryLocalFonts === 'function') {
+      const retry = () => { void loadLocalFonts(); };
+      window.addEventListener('pointerdown', retry, { once: true, capture: true });
+      window.addEventListener('keydown', retry, { once: true, capture: true });
+    }
+  };
+  await apply();
+  status.onchange = () => { void apply(); };
 };
 
 // 新渐变的默认位置：默认在画布中心横贯；若这个位置已经被占用，就依次换用
@@ -512,6 +693,19 @@ const selectElement = (id) => {
 
 const addElement = (kind) => {
   if (!isCreateMode()) return;
+  if (kind === 'text') {
+    const element = createTextElement(0.5, 0.5);
+    state.elements.push(element);
+    selectElement(element.id);
+    markCreativeContentChanged();
+    renderMenu();
+    requestAnimationFrame(() => {
+      const input = document.querySelector('[data-el-text]');
+      input?.focus();
+      input?.select();
+    });
+    return;
+  }
   if (kind === 'gradient') {
     const gradientCount = state.elements.filter((el) => el.type === 'gradient').length;
     const gradient = createGradientElement(gradientCount + 1);
@@ -557,6 +751,11 @@ const updateElementPanel = () => {
 
   if (el.type === 'gradient') {
     if (typeEl) typeEl.textContent = '线性渐变';
+    setElementTypeIcon('gradient');
+    setRow('text', false);
+    setRow('font', false);
+    setRow('fontAuth', false);
+    setRow('fontSize', false);
     setRow('density', false);
     setRow('softness', false);
     setRow('sides', false);
@@ -568,11 +767,68 @@ const updateElementPanel = () => {
     return;
   }
 
+  if (el.type === 'text') {
+    if (typeEl) typeEl.textContent = '文本';
+    setElementTypeIcon('text');
+    setRow('text', true);
+    setRow('font', true);
+    setRow('fontAuth', fontLoadButtonVisible);
+    setRow('fontSize', true);
+    setRow('density', true);
+    setRow('softness', true);
+    setRow('sides', false);
+    setRow('mid', false);
+
+    const dims = getCanvasDimensions(null);
+    const textInput = document.querySelector('[data-el-text]');
+    if (textInput) {
+      if (document.activeElement !== textInput || textInput.dataset.elementId !== el.id) {
+        textInput.value = el.text || '';
+      }
+      textInput.dataset.elementId = el.id;
+    }
+    const fontSelect = document.querySelector('[data-el-font]');
+    if (fontSelect) {
+      const family = el.fontFamily || 'system';
+      if (![...fontSelect.options].some((option) => option.value === family)) {
+        const option = document.createElement('option');
+        option.value = family;
+        option.textContent = family;
+        fontSelect.appendChild(option);
+      }
+      fontSelect.value = family;
+    }
+    const fontsizeInput = document.querySelector('[data-el-fontsize]');
+    const px = Math.max(8, Math.round(getTextFontSize(el, dims.height)));
+    if (fontsizeInput) {
+      if (document.activeElement !== fontsizeInput || fontsizeInput.dataset.elementId !== el.id) {
+        fontsizeInput.value = String(px);
+      }
+      fontsizeInput.dataset.elementId = el.id;
+    }
+
+    const densityInput = document.querySelector('[data-el-density]');
+    const densityOut = document.querySelector('[data-el-density-out]');
+    const softInput = document.querySelector('[data-el-softness]');
+    const softOut = document.querySelector('[data-el-softness-out]');
+    const density = clamp(el.density ?? 1, 0, 1);
+    if (densityInput) densityInput.value = String(density);
+    if (densityOut) densityOut.textContent = `${Math.round(density * 100)}%`;
+    if (softInput) softInput.value = String(el.softness);
+    if (softOut) softOut.textContent = el.softness.toFixed(2);
+    return;
+  }
+
   if (typeEl) {
     typeEl.textContent = el.shape === 'polygon'
       ? `多边形 · ${el.sides} 边`
       : (SHAPE_NAMES[el.shape] || '形状');
   }
+  setElementTypeIcon(el.shape);
+  setRow('text', false);
+  setRow('font', false);
+  setRow('fontAuth', false);
+  setRow('fontSize', false);
   setRow('density', true);
   setRow('softness', true);
   setRow('sides', el.shape === 'polygon');
@@ -606,8 +862,7 @@ const polygonPath = (ctx, rx, ry, sides) => {
   ctx.closePath();
 };
 
-const drawCreativeShape = (ctx, el, width, height) => {
-  const cx = el.x * width;
+const drawCreativeShape = (ctx, el, width, height) => {  const cx = el.x * width;
   const cy = el.y * height;
   const rx = Math.max(0.5, el.rx * width);
   const ry = Math.max(0.5, el.ry * height);
@@ -630,6 +885,32 @@ const drawCreativeShape = (ctx, el, width, height) => {
     polygonPath(ctx, rx, ry, el.sides);
     ctx.fill();
   }
+  ctx.restore();
+};
+
+// 无边界多行文本：每行左对齐，整体按行数垂直居中
+const drawCreativeText = (ctx, el, width, height) => {
+  const fontSize = getTextFontSize(el, height);
+  const blur = el.softness > 0 ? el.softness * Math.min(width, height) * 0.06 : 0;
+  const level = Math.round(255 * (1 - clamp(el.density ?? 1, 0, 1)));
+  const lines = String(el.text ?? '').split('\n');
+  const lineHeight = fontSize * 1.25;
+
+  ctx.save();
+  ctx.translate(el.x * width, el.y * height);
+  ctx.rotate(el.rotation);
+  if (el.flipX || el.flipY) ctx.scale(el.flipX ? -1 : 1, el.flipY ? -1 : 1);
+  if (blur > 0 && 'filter' in ctx) ctx.filter = `blur(${blur.toFixed(2)}px)`;
+  ctx.fillStyle = `rgb(${level}, ${level}, ${level})`;
+  ctx.font = getTextFont(el, height);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  let maxWidth = 1;
+  for (const line of lines) maxWidth = Math.max(maxWidth, ctx.measureText(line).width);
+  const startY = -((lines.length - 1) * lineHeight) / 2;
+  lines.forEach((line, index) => {
+    ctx.fillText(line, -maxWidth / 2, startY + index * lineHeight);
+  });
   ctx.restore();
 };
 
@@ -681,9 +962,10 @@ const getCreativeCanvas = (width, height) => {
     ctx.fillRect(0, 0, width, height);
   }
 
-  // 数组顺序即绘制顺序：多个渐变按顺序叠加在底层，形状盖在渐变之上
+  // 数组顺序即绘制顺序：多个渐变按顺序叠加在底层，形状/文本盖在渐变之上
   for (const el of state.elements) {
     if (el.type === 'gradient') drawCreativeGradient(ctx, el, width, height);
+    else if (el.type === 'text') drawCreativeText(ctx, el, width, height);
     else drawCreativeShape(ctx, el, width, height);
   }
 
@@ -692,13 +974,17 @@ const getCreativeCanvas = (width, height) => {
 };
 
 // ---- 几何 / 命中测试 ----
-const getElementGeometry = (el, width, height) => ({
-  cx: el.x * width,
-  cy: el.y * height,
-  rx: Math.max(0.5, el.rx * width),
-  ry: Math.max(0.5, el.ry * height),
-  rotation: el.rotation
-});
+const getElementGeometry = (el, width, height) => {
+  // 文本的包围盒由实际字形测量得到，随画布尺寸/字体/字号/内容实时更新
+  if (el.type === 'text') measureTextElement(el, width, height);
+  return {
+    cx: el.x * width,
+    cy: el.y * height,
+    rx: Math.max(0.5, el.rx * width),
+    ry: Math.max(0.5, el.ry * height),
+    rotation: el.rotation
+  };
+};
 
 const getEditorScale = () => {
   const wrap = canvas?.parentElement;
@@ -741,7 +1027,8 @@ const getElementHandles = (el, width, height) => {
     ...g,
     unit,
     corners,
-    handles: [...cornerHandles, ...edgeHandles],
+    // 文本只提供四角控制点（等比缩放）；形状保留四角 + 四边
+    handles: el.type === 'text' ? cornerHandles : [...cornerHandles, ...edgeHandles],
     rotate: toCanvas(0, -g.ry - 26 * unit),
     plus: toCanvas(g.rx - 20 * unit, -14 * unit),
     minus: toCanvas(g.rx - 20 * unit, 14 * unit)
@@ -793,6 +1080,7 @@ const hitTestElement = (el, px, py, width, height) => {
   const sin = Math.sin(-g.rotation);
   const lx = dx * cos - dy * sin;
   const ly = dx * sin + dy * cos;
+  if (el.type === 'text') return Math.abs(lx) <= g.rx && Math.abs(ly) <= g.ry;
   if (el.shape === 'square') return Math.abs(lx) <= g.rx && Math.abs(ly) <= g.ry;
   if (el.shape === 'circle') return (lx / g.rx) ** 2 + (ly / g.ry) ** 2 <= 1;
   return pointInPolygon(lx / g.rx, ly / g.ry, el.sides);
@@ -1028,7 +1316,20 @@ const beginCanvasEdit = (event) => {
       }
       const resizeHandle = handles.handles.find((handle) => distanceBetween(p, handle) <= grab);
       if (resizeHandle) {
-        editDrag = { kind: 'resize', id: selected.id, axes: resizeHandle.axis };
+        editDrag = {
+          kind: 'resize',
+          id: selected.id,
+          sx: Math.sign(resizeHandle.lx),
+          sy: Math.sign(resizeHandle.ly),
+          startX: selected.x,
+          startY: selected.y,
+          startRx: selected.rx,
+          startRy: selected.ry,
+          startFontSize: selected.fontSize ?? 0.08,
+          startFlipX: selected.flipX ?? false,
+          startFlipY: selected.flipY ?? false,
+          startRotation: selected.rotation
+        };
         editDragCursor = getResizeCursor(selected.rotation, resizeHandle.axis, resizeHandle.lx, resizeHandle.ly);
         return true;
       }
@@ -1051,7 +1352,7 @@ const beginCanvasEdit = (event) => {
 
   for (let i = state.elements.length - 1; i >= 0; i -= 1) {
     const el = state.elements[i];
-    if (el.type !== 'shape') continue;
+    if (el.type !== 'shape' && el.type !== 'text') continue;
     if (hitTestElement(el, p.x, p.y, width, height)) {
       selectElement(el.id);
       editDrag = { kind: 'move', id: el.id, start: p, origin: { x: el.x, y: el.y } };
@@ -1082,16 +1383,120 @@ const updateCanvasEdit = (event) => {
     if (event.shiftKey) rotation = Math.round(rotation / (Math.PI / 12)) * (Math.PI / 12);
     el.rotation = rotation;
   } else if (editDrag.kind === 'resize') {
-    const g = getElementGeometry(el, width, height);
-    const dx = p.x - g.cx;
-    const dy = p.y - g.cy;
-    const cos = Math.cos(-el.rotation);
-    const sin = Math.sin(-el.rotation);
-    const localX = dx * cos - dy * sin;
-    const localY = dx * sin + dy * cos;
-    // 角手柄双轴缩放，边手柄只改对应的一个轴
-    if (editDrag.axes !== 'y') el.rx = clamp(Math.abs(localX) / width, 0.02, 2);
-    if (editDrag.axes !== 'x') el.ry = clamp(Math.abs(localY) / height, 0.02, 2);
+    const sx = editDrag.sx;
+    const sy = editDrag.sy;
+    const startCx = editDrag.startX * width;
+    const startCy = editDrag.startY * height;
+    const startRxPx = Math.max(0.5, editDrag.startRx * width);
+    const startRyPx = Math.max(0.5, editDrag.startRy * height);
+    const rotation = editDrag.startRotation;
+    const dx = p.x - startCx;
+    const dy = p.y - startCy;
+    const cosInv = Math.cos(-rotation);
+    const sinInv = Math.sin(-rotation);
+    const localX = dx * cosInv - dy * sinInv;
+    const localY = dx * sinInv + dy * cosInv;
+    // Ctrl/Cmd：以元素中心为中心；Shift：保持比例
+    const centerBased = event.ctrlKey || event.metaKey;
+    const keepRatio = event.shiftKey || el.type === 'text';
+    // 形状可以一直缩到 0，越过对边后自然镜像；文本仍保留最小字号 8px
+    const minRxPx = 0;
+    const minRyPx = 0;
+    const maxRxPx = 2 * width;
+    const maxRyPx = 2 * height;
+    const anchorX = -sx * startRxPx;
+    const anchorY = -sy * startRyPx;
+    let centerLocalX = 0;
+    let centerLocalY = 0;
+
+    if (el.type === 'text') {
+      const startFontPx = Math.max(1, editDrag.startFontSize * height);
+      let rawScale;
+      if (centerBased) {
+        const vecX = sx * startRxPx;
+        const vecY = sy * startRyPx;
+        const denom = vecX * vecX + vecY * vecY || 1;
+        rawScale = (localX * vecX + localY * vecY) / denom;
+      } else {
+        const vecX = sx * 2 * startRxPx;
+        const vecY = sy * 2 * startRyPx;
+        const denom = vecX * vecX + vecY * vecY || 1;
+        rawScale = ((localX - anchorX) * vecX + (localY - anchorY) * vecY) / denom;
+      }
+      const mirrored = rawScale < 0;
+      el.fontSize = Math.max(8, startFontPx * Math.abs(rawScale)) / height;
+      el.flipX = (editDrag.startFlipX ?? false) !== mirrored;
+      el.flipY = (editDrag.startFlipY ?? false) !== mirrored;
+      measureTextElement(el, width, height);
+      if (!centerBased) {
+        centerLocalX = anchorX + (mirrored ? -sx : sx) * el.rx * width;
+        centerLocalY = anchorY + (mirrored ? -sy : sy) * el.ry * height;
+      }
+    } else {
+      let newRxPx = startRxPx;
+      let newRyPx = startRyPx;
+      let mirrorX = false;
+      let mirrorY = false;
+      if (keepRatio) {
+        let rawScale;
+        if (centerBased) {
+          if (sx && sy) {
+            const vecX = sx * startRxPx;
+            const vecY = sy * startRyPx;
+            rawScale = (localX * vecX + localY * vecY) / (vecX * vecX + vecY * vecY || 1);
+          } else if (sx) {
+            rawScale = localX / startRxPx;
+          } else {
+            rawScale = localY / startRyPx;
+          }
+        } else {
+          if (sx && sy) {
+            const vecX = sx * 2 * startRxPx;
+            const vecY = sy * 2 * startRyPx;
+            rawScale = ((localX - anchorX) * vecX + (localY - anchorY) * vecY) / (vecX * vecX + vecY * vecY || 1);
+          } else if (sx) {
+            rawScale = ((localX - anchorX) * sx) / (2 * startRxPx);
+          } else {
+            rawScale = ((localY - anchorY) * sy) / (2 * startRyPx);
+          }
+          const mirrored = rawScale < 0;
+          mirrorX = mirrored;
+          mirrorY = mirrored;
+        }
+        const minScale = Math.max(minRxPx / startRxPx, minRyPx / startRyPx);
+        const maxScale = Math.min(maxRxPx / startRxPx, maxRyPx / startRyPx);
+        const scale = clamp(Math.abs(rawScale), minScale, maxScale);
+        newRxPx = startRxPx * scale;
+        newRyPx = startRyPx * scale;
+      } else if (centerBased) {
+        if (sx) newRxPx = Math.max(minRxPx, Math.abs(localX));
+        if (sy) newRyPx = Math.max(minRyPx, Math.abs(localY));
+      } else {
+        if (sx) {
+          const raw = (localX - anchorX) * sx;
+          mirrorX = raw < 0;
+          newRxPx = Math.max(minRxPx, Math.abs(raw) / 2);
+        }
+        if (sy) {
+          const raw = (localY - anchorY) * sy;
+          mirrorY = raw < 0;
+          newRyPx = Math.max(minRyPx, Math.abs(raw) / 2);
+        }
+      }
+      newRxPx = clamp(newRxPx, minRxPx, maxRxPx);
+      newRyPx = clamp(newRyPx, minRyPx, maxRyPx);
+      if (!centerBased) {
+        if (sx) centerLocalX = anchorX + (mirrorX ? -sx : sx) * newRxPx;
+        if (sy) centerLocalY = anchorY + (mirrorY ? -sy : sy) * newRyPx;
+      }
+      el.rx = newRxPx / width;
+      el.ry = newRyPx / height;
+    }
+
+    const cosR = Math.cos(rotation);
+    const sinR = Math.sin(rotation);
+    el.x = (startCx + centerLocalX * cosR - centerLocalY * sinR) / width;
+    el.y = (startCy + centerLocalX * sinR + centerLocalY * cosR) / height;
   } else if (editDrag.kind === 'gradient') {
     el[editDrag.endpoint] = {
       x: clamp(p.x / width, GRADIENT_POS_MIN, GRADIENT_POS_MAX),
@@ -1150,7 +1555,8 @@ const getCanvasHoverCursor = (event) => {
 
   for (let i = state.elements.length - 1; i >= 0; i -= 1) {
     const el = state.elements[i];
-    if (el.type === 'shape' && hitTestElement(el, p.x, p.y, width, height)) return 'grab';
+    if (el.type !== 'shape' && el.type !== 'text') continue;
+    if (hitTestElement(el, p.x, p.y, width, height)) return 'grab';
   }
   return '';
 };
@@ -1177,6 +1583,7 @@ const renderElementMenu = () => {
   const dragOverIdx = dragOver ? Number.parseInt(dragOver, 10) : -1;
 
   state.elements.forEach((el, idx) => {
+    if (el.type === 'text') measureTextElement(el, dims.width, dims.height);
     const li = document.createElement('li');
     li.className = 'popover-item' + (el.id === state.selectedElementId ? ' is-active' : '');
     li.setAttribute('role', 'menuitem');
@@ -1190,6 +1597,9 @@ const renderElementMenu = () => {
       const mid = clamp(el.mid ?? 0.5, 0.05, 0.95) * 100;
       thumb.style.backgroundImage = `linear-gradient(90deg, ${hexToRgba(state.ink, 1)} 0%, ${hexToRgba(state.ink, 0.5)} ${mid}%, transparent 100%)`;
       thumb.style.backgroundColor = 'transparent';
+    } else if (el.type === 'text') {
+      thumb.classList.add('popover-thumb--text');
+      thumb.textContent = 'T';
     } else {
       const level = Math.round(255 * (1 - clamp(el.density ?? 1, 0, 1)));
       thumb.style.backgroundImage = 'none';
@@ -1205,7 +1615,9 @@ const renderElementMenu = () => {
     sub.className = 'popover-sub';
     const kindTag = document.createElement('span');
     kindTag.className = 'popover-kind popover-kind--image';
-    kindTag.textContent = el.type === 'gradient' ? '渐变' : (SHAPE_NAMES[el.shape] || '形状');
+    kindTag.textContent = el.type === 'gradient'
+      ? '渐变'
+      : (el.type === 'text' ? '文本' : (SHAPE_NAMES[el.shape] || '形状'));
     const dimSpan = document.createElement('span');
     dimSpan.className = 'popover-dims';
     dimSpan.textContent = el.type === 'gradient'
@@ -1796,7 +2208,64 @@ const showConfirm = (message, opts = {}) => new Promise((resolve) => {
   cancel.addEventListener('click', () => cleanup(false));
 });
 
-const APP_VERSION = 'build 4541';
+const APP_VERSION = 'build 4601';
+
+// 单按钮提示弹窗（权限被拒绝等）
+const showAlert = (message, title = '提示') => new Promise((resolve) => {
+  const overlay = document.createElement('div');
+  overlay.className = 'confirm-overlay';
+  overlay.innerHTML = `
+    <div class="confirm-dialog" role="alertdialog" aria-modal="true">
+      <div class="confirm-title">${title}</div>
+      <div class="confirm-body">${message}</div>
+      <div class="confirm-actions">
+        <button type="button" class="btn btn-primary" data-alert-ok>好</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  const okButton = overlay.querySelector('[data-alert-ok]');
+  // 用同字号的“确定”按钮实测宽度，保证单字按钮与两字按钮等宽
+  const measureButton = document.createElement('button');
+  measureButton.type = 'button';
+  measureButton.className = 'btn btn-primary';
+  measureButton.textContent = '确定';
+  measureButton.setAttribute('aria-hidden', 'true');
+  measureButton.style.cssText = 'visibility:hidden;pointer-events:none;';
+  okButton.parentElement.appendChild(measureButton);
+  const minWidth = measureButton.offsetWidth;
+  measureButton.remove();
+  if (minWidth > 0) okButton.style.minWidth = `${minWidth}px`;
+  requestAnimationFrame(() => overlay.classList.add('is-visible'));
+  let settled = false;
+  const close = () => {
+    if (settled) return;
+    settled = true;
+    document.removeEventListener('keydown', onKey, true);
+    overlay.classList.remove('is-visible');
+    setTimeout(() => { overlay.remove(); resolve(); }, 300);
+  };
+  const onKey = (e) => {
+    if (e.key !== 'Escape') return;
+    e.stopPropagation();
+    close();
+  };
+  document.addEventListener('keydown', onKey, true);
+  okButton.addEventListener('click', close);
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) close();
+  });
+});
+
+const showFontPermissionDenied = () => {
+  setFontLoadButtonHidden(false);
+  if (fontPermissionDeniedDialogOpen) return;
+  fontPermissionDeniedDialogOpen = true;
+  void showAlert(
+    '访问本机字体权限已被手动拒绝。<br>请在浏览器设置中的 “隐私”（或权限）相关设置中，允许本站的字体访问权限。',
+    '权限被拒绝'
+  ).then(() => { fontPermissionDeniedDialogOpen = false; });
+};
 
 // 关于对话框
 const showAbout = () => {
@@ -1929,6 +2398,24 @@ const showSettings = () => {
           <span class="toggle-label">启动时加载示例素材</span>
         </label>
 
+        <div class="settings-divider"></div>
+
+        <div class="settings-mode-row">
+          <span class="settings-mode-label">启动时的模式</span>
+          <div class="settings-radio-group" role="radiogroup" aria-label="启动时的模式">
+            <label class="settings-radio">
+              <input type="radio" name="setting-start-mode" value="image" data-setting-start-mode>
+              <span>图像</span>
+            </label>
+            <label class="settings-radio">
+              <input type="radio" name="setting-start-mode" value="create" data-setting-start-mode>
+              <span>创造</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="settings-divider"></div>
+
         <label class="toggle toggle-sm">
           <input type="checkbox" data-setting-slider-anti-mistouch${sliderForcedOn ? ' disabled' : ''}>
           <span class="toggle-track"><span class="toggle-thumb"></span></span>
@@ -1938,20 +2425,29 @@ const showSettings = () => {
 
         <div class="settings-divider"></div>
 
-        <label class="toggle toggle-sm">
-          <input type="checkbox" data-setting-experimental>
-          <span class="toggle-track"><span class="toggle-thumb"></span></span>
-          <span class="toggle-label">启用实验性功能</span>
-        </label>
-        <div class="setting-desc">实验性功能为开发未完善的测试功能，可能存在大bug、卡顿和性能问题等，仅供体验。</div>
-
-        <button type="button" class="settings-action-btn" data-settings-reset>
-          <span class="settings-action-icon">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19.933 13.041a8 8 0 1 1-9.925-8.788c3.899-1 7.935 1.007 9.425 4.747"/><path d="M20 4v5h-5"/></svg>
-          </span>
-          <span class="toggle-label">初始化设置</span>
+        <button type="button" class="settings-advanced-toggle" data-settings-advanced aria-expanded="false" aria-controls="settings-advanced-body">
+          <span>高级选项</span>
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4,6 8,10 12,6"/></svg>
         </button>
-        <div class="setting-desc">清除本地存储的配置。</div>
+
+        <div class="settings-advanced-body" id="settings-advanced-body" data-settings-advanced-body hidden>
+          <label class="toggle toggle-sm">
+            <input type="checkbox" data-setting-experimental>
+            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+            <span class="toggle-label">启用实验性功能</span>
+          </label>
+          <div class="setting-desc">实验性功能为开发未完善的测试功能，可能存在大bug、卡顿和性能问题等，仅供体验。</div>
+
+          <div class="settings-divider"></div>
+
+          <button type="button" class="settings-action-btn" data-settings-reset>
+            <span class="settings-action-icon">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19.933 13.041a8 8 0 1 1-9.925-8.788c3.899-1 7.935 1.007 9.425 4.747"/><path d="M20 4v5h-5"/></svg>
+            </span>
+            <span class="toggle-label">初始化设置</span>
+          </button>
+          <div class="setting-desc">清除本地存储的配置。</div>
+        </div>
       </div>
       <div class="confirm-actions">
         <button type="button" class="btn btn-primary" data-settings-done>关闭</button>
@@ -1992,6 +2488,25 @@ const showSettings = () => {
     saveSettingsToStorage();
   });
 
+  const startModeRadios = [...overlay.querySelectorAll('[data-setting-start-mode]')];
+  startModeRadios.forEach((radio) => {
+    radio.checked = radio.value === state.startMode;
+    radio.addEventListener('change', () => {
+      if (!radio.checked) return;
+      state.startMode = radio.value === 'create' ? 'create' : 'image';
+      saveSettingsToStorage();
+    });
+  });
+
+  // 高级选项：默认折叠，展开状态不持久化
+  const advancedBtn = overlay.querySelector('[data-settings-advanced]');
+  const advancedBody = overlay.querySelector('[data-settings-advanced-body]');
+  advancedBtn?.addEventListener('click', () => {
+    const expanded = advancedBtn.getAttribute('aria-expanded') === 'true';
+    advancedBtn.setAttribute('aria-expanded', String(!expanded));
+    if (advancedBody) advancedBody.hidden = expanded;
+  });
+
   const resetBtn = overlay.querySelector('[data-settings-reset]');
   resetBtn?.addEventListener('click', async () => {
     const ok = await showConfirm(
@@ -2006,6 +2521,7 @@ const showSettings = () => {
     state.experimental = false;
     state.sliderAntiMistouch = false;
     state.loadDemoOnStart = true;
+    state.startMode = 'image';
     location.reload();
   });
 
@@ -2126,8 +2642,10 @@ const buildPointSet = (source, width, height, offsetX = 0, offsetY = 0) => {
       }
 
       // 采样原图像素
-      const sc = Math.max(0, Math.min(columns - 1, Math.round(ox / step)));
-      const sr = Math.max(0, Math.min(rows - 1, Math.round(oy / step)));
+      // 采样下标要取点所在的采样格（floor），不能用 round：
+      // round 会整体偏到右边/下边的格子，硬边元素（形状/文字）就会相对界定框偏移半格
+      const sc = Math.max(0, Math.min(columns - 1, Math.floor(ox / (width / columns))));
+      const sr = Math.max(0, Math.min(rows - 1, Math.floor(oy / (height / rows))));
 
       const index = (sr * columns + sc) * 4;
       const alpha = pixels[index + 3] / 255;
@@ -2431,19 +2949,11 @@ const buildRenderSignature = (width, height, ratio) => [
   state.sources.map((s) => s.name).join('|')
 ].join(':');
 
-const SHAPE_LABELS = { dot: '圆点', cross: '叉号', square: '方块', slash: '斜线', plus: '加号', triangle: '三角形' };
-
 const buildRenderCaption = () => {
-  if (isCreateMode()) {
-    const dims = getCanvasDimensions(null);
-    const points = state.pointSets[0]?.length || 0;
-    return `创造 ${dims.width}×${dims.height} / ${state.elements.length} 元素 / ${points} 粒`;
-  }
-  const name = state.sources[state.activeIndex]?.name || '素材';
-  const activePoints = state.pointSets[state.activeIndex]?.length || 0;
-  const mediaMode = isActiveDynamic() ? '动态' : '静态';
-  const shapeLabel = SHAPE_LABELS[state.shape] || state.shape;
-  return `${name} / ${shapeLabel} / ${mediaMode} / ${activePoints} 粒`;
+  const points = isCreateMode()
+    ? (state.pointSets[0]?.length || 0)
+    : (state.pointSets[state.activeIndex]?.length || 0);
+  return `${points} 点`;
 };
 
 // ==================== 主渲染函数 ====================
@@ -2758,7 +3268,7 @@ const loadMediaFiles = async (files) => {
 // ==================== UI 辅助 ====================
 const EXPORT_HIGHLIGHT_KEYWORDS = ['GIF', 'WebM', '录制', '编码', '采样'];
 
-// 底部 caption：显示素材名/粒子数/当前导出状态
+// 底部状态栏：点数/缩放/画布尺寸，以及当前导出状态
 const setCaption = (message) => {
   if (!caption) return;
   caption.textContent = message;
@@ -3276,16 +3786,13 @@ if (canvas && context) {
     });
   }
 
-  // 移动端提示横幅：关闭后持久化，不再显示
+  // 移动端提示横幅：关闭只在当前页面生效，刷新后重新显示
   const mobileTip = document.querySelector('[data-mobile-tip]');
   const closeBtn = mobileTip?.querySelector('[data-mobile-tip-close]');
-  const MOBILE_TIP_KEY = 'halftone-factory:v1:mobileTipClosed';
-  try {
-    if (localStorage.getItem(MOBILE_TIP_KEY) === '1') mobileTip?.classList.add('hidden');
-  } catch (_) {}
+  // 兼容旧版本：清掉之前持久化的“已关闭”标记，让横幅重新出现
+  try { localStorage.removeItem('halftone-factory:v1:mobileTipClosed'); } catch (_) {}
   closeBtn?.addEventListener('click', () => {
     mobileTip?.classList.add('hidden');
-    try { localStorage.setItem(MOBILE_TIP_KEY, '1'); } catch (_) {}
   });
 
   // 画布交互：滚轮缩放（以鼠标位置为中心）
@@ -3562,6 +4069,7 @@ if (canvas && context) {
   // 主菜单 / 导出 / 工具菜单的开关逻辑
   menuToggle?.addEventListener('click', (e) => {
     e.stopPropagation();
+    if (addPopover && !addPopover.hasAttribute('hidden')) closeAddMenu();
     if (exportPopover && !exportPopover.hasAttribute('hidden')) closeExportMenu();
     if (utilMenuPopover && !utilMenuPopover.hasAttribute('hidden')) closeUtilMenu();
     toggleMenu();
@@ -3624,6 +4132,7 @@ if (canvas && context) {
   };
   exportToggle?.addEventListener('click', (e) => {
     e.stopPropagation();
+    if (addPopover && !addPopover.hasAttribute('hidden')) closeAddMenu();
     if (menuPopover && !menuPopover.hasAttribute('hidden')) closeMenu();
     if (utilMenuPopover && !utilMenuPopover.hasAttribute('hidden')) closeUtilMenu();
     toggleExportMenu();
@@ -3648,6 +4157,7 @@ if (canvas && context) {
   };
   utilMenuToggle?.addEventListener('click', (e) => {
     e.stopPropagation();
+    if (addPopover && !addPopover.hasAttribute('hidden')) closeAddMenu();
     if (menuPopover && !menuPopover.hasAttribute('hidden')) closeMenu();
     if (exportPopover && !exportPopover.hasAttribute('hidden')) closeExportMenu();
     toggleUtilMenu();
@@ -3704,7 +4214,7 @@ if (canvas && context) {
   // 元素属性
   document.querySelector('[data-el-density]')?.addEventListener('input', (e) => {
     const el = getSelectedElement();
-    if (!el || el.type !== 'shape') return;
+    if (!el || (el.type !== 'shape' && el.type !== 'text')) return;
     el.density = clamp(Number(e.target.value) || 0, 0, 1);
     markCreativeContentChanged();
   });
@@ -3716,17 +4226,51 @@ if (canvas && context) {
   });
   document.querySelector('[data-el-softness]')?.addEventListener('input', (e) => {
     const el = getSelectedElement();
-    if (!el || el.type !== 'shape') return;
+    if (!el || (el.type !== 'shape' && el.type !== 'text')) return;
     el.softness = clamp(Number(e.target.value) || 0, 0, 1);
     markCreativeContentChanged();
   });
+  document.querySelector('[data-el-text]')?.addEventListener('input', (e) => {
+    const el = getSelectedElement();
+    if (!el || el.type !== 'text') return;
+    el.text = e.target.value;
+    markCreativeContentChanged();
+  });
+  document.querySelector('[data-el-font]')?.addEventListener('change', (e) => {
+    const el = getSelectedElement();
+    if (!el || el.type !== 'text') return;
+    el.fontFamily = e.target.value || 'system';
+    markCreativeContentChanged();
+  });
+  const fontsizeInput = document.querySelector('[data-el-fontsize]');
+  fontsizeInput?.addEventListener('input', (e) => {
+    const el = getSelectedElement();
+    if (!el || el.type !== 'text') return;
+    const raw = Number(e.target.value);
+    if (!Number.isFinite(raw) || raw < 8) return;
+    const dims = getCanvasDimensions(null);
+    el.fontSize = raw / Math.max(1, dims.height);
+    markCreativeContentChanged();
+  });
+  fontsizeInput?.addEventListener('change', (e) => {
+    const el = getSelectedElement();
+    if (!el || el.type !== 'text') return;
+    const dims = getCanvasDimensions(null);
+    const px = Math.max(8, Math.round(Number(e.target.value) || 8));
+    el.fontSize = px / Math.max(1, dims.height);
+    e.target.value = String(px);
+    markCreativeContentChanged();
+  });
+  document.querySelector('[data-el-font-load]')?.addEventListener('click', () => {
+    void loadLocalFonts(true);
+  });
+  void syncLocalFontAccess();
   document.querySelector('[data-el-sides]')?.addEventListener('input', (e) => {
     const el = getSelectedElement();
     if (!el || el.shape !== 'polygon') return;
     el.sides = clamp(Math.round(Number(e.target.value) || ELEMENT_MIN_SIDES), ELEMENT_MIN_SIDES, ELEMENT_MAX_SIDES);
     markCreativeContentChanged();
   });
-  document.querySelector('[data-el-delete]')?.addEventListener('click', deleteSelectedElement);
 
   // 创造模式的画布颜色
   document.querySelectorAll('[data-create-color]').forEach((input) => {
@@ -3747,6 +4291,7 @@ if (canvas && context) {
       input.value = String(value);
       invalidatePointSets();
       resetView();
+      updateElementPanel();
       window._scheduleRender?.();
     });
   });
@@ -3879,10 +4424,17 @@ if (canvas && context) {
   updateElementPanel();
   updateOverlay();
 
+  // 按设置里的“启动时的模式”进入对应模式（创造模式不依赖素材）
+  const startInCreate = state.startMode === 'create';
+  if (startInCreate) {
+    applyMode('create');
+    setPanelDisabled(false);
+  }
+
   // 最后：加载默认示例素材（内嵌的默认图 / 演示图）
   if (state.loadDemoOnStart) {
     void loadDemoSources();
-  } else {
+  } else if (!startInCreate) {
     setPanelDisabled(true);
     render();
   }

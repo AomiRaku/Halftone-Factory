@@ -57,10 +57,46 @@
             </button>
             <div class="menu-popover add-popover" data-add-popover role="menu" hidden>
               <ul class="popover-list">
-                <li><button type="button" class="menu-item" role="menuitem" data-add="gradient">整体线性渐变</button></li>
-                <li><button type="button" class="menu-item" role="menuitem" data-add="circle">圆形</button></li>
-                <li><button type="button" class="menu-item" role="menuitem" data-add="square">方形</button></li>
-                <li><button type="button" class="menu-item" role="menuitem" data-add="polygon">多边形</button></li>
+                <li>
+                  <button type="button" class="menu-item" role="menuitem" data-add="gradient">
+                    <svg class="menu-item-icon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
+                      <path d="M4 20V4h5.712v16zm7.096-14.23V4h1.77v1.77zm1.77 1.788V5.769h1.788v1.789zm1.788-1.789V4h1.769v1.77zm3.558 0V4h1.769v1.77zm-1.789 1.789V5.769h1.789v1.789zm-5.327 1.769v-1.77h1.77v1.77zm3.558 0v-1.77h1.769v1.77zm3.558 0v-1.77h1.769v1.77zm-5.346 1.789V9.327h1.788v1.789zm3.557 0V9.327h1.789v1.789zm-5.327 1.769v-1.77h1.77v1.77zm3.558 0v-1.77h1.769v1.77zm3.558 0v-1.77h1.769v1.77zm-5.346 1.788v-1.788h1.788v1.788zm3.557 0v-1.788h1.789v1.788zm-5.327 1.77v-1.77h1.77v1.77zm3.558 0v-1.77h1.769v1.77zm3.558 0v-1.77h1.769v1.77zm-5.346 1.788v-1.789h1.788v1.789zm3.557 0v-1.789h1.789v1.789zM11.096 20v-1.77h1.77V20zm3.558 0v-1.77h1.769V20zm3.558 0v-1.77h1.769V20z"/>
+                    </svg>
+                    <span>背景线性渐变</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="menu-item" role="menuitem" data-add="circle">
+                    <svg class="menu-item-icon" width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+                      <circle cx="8" cy="8" r="5.5"/>
+                    </svg>
+                    <span>圆形</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="menu-item" role="menuitem" data-add="square">
+                    <svg class="menu-item-icon" width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+                      <rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/>
+                    </svg>
+                    <span>方形</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="menu-item" role="menuitem" data-add="polygon">
+                    <svg class="menu-item-icon" width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+                      <path d="M8 2.2l5.1 2.9v5.8L8 13.8l-5.1-2.9V5.1z"/>
+                    </svg>
+                    <span>多边形</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="menu-item" role="menuitem" data-add="text">
+                    <svg class="menu-item-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                      <path d="M3 3h10M8 3v10M5.8 13h4.4"/>
+                    </svg>
+                    <span>文本</span>
+                  </button>
+                </li>
               </ul>
             </div>
           </div>
@@ -121,7 +157,7 @@
 
       <div class="mobile-tip" role="note" data-mobile-tip>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-        <span>手机界面受限，建议在电脑等大屏设备上使用以获得最佳体验。</span>
+        <span>界面尺寸受限，请使用宽屏设备获得最佳使用体验。</span>
         <button type="button" class="mobile-tip-close" data-mobile-tip-close aria-label="关闭">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
@@ -135,7 +171,7 @@
           </div>
           <div class="notice-bar" data-notice>
             <svg width="13" height="13" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625zM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5m0 9a1 1 0 1 0 0-2a1 1 0 0 0 0 2" clip-rule="evenodd"/></svg>
-            <span>动态相关功能仍在实验阶段，功能不完善，并且可能包含性能问题和效果问题。目前仅作为实验性功能。</span>
+            <span>动态相关功能已经弃用，并且可能包含性能问题和效果问题。此功能将会逐步移除。</span>
           </div>
           <section class="panel-section" data-tab="static" data-mode-panel="create" aria-label="元素">
             <header class="section-header">
@@ -147,9 +183,40 @@
             <div class="panel-body">
               <p class="element-empty" data-element-empty>在画布中点击元素，或从「已放置元素」里选择。</p>
               <div data-element-props hidden>
-                <div class="panel-row">
+                <div class="panel-row panel-row-inline">
                   <span class="row-label">类型</span>
-                  <span class="element-type" data-element-type>—</span>
+                  <span class="element-type-wrap">
+                    <span class="element-type-icon" data-element-type-icon aria-hidden="true"></span>
+                    <span class="element-type" data-element-type>—</span>
+                  </span>
+                </div>
+                <div class="panel-row" data-el-row="text" hidden>
+                  <span class="row-label">文本内容</span>
+                  <textarea class="text-area" data-el-text rows="3" maxlength="500" placeholder="输入文本" aria-label="文本内容"></textarea>
+                </div>
+                <div class="panel-row" data-el-row="font" hidden>
+                  <span class="row-label">字体</span>
+                  <select class="font-select" data-el-font aria-label="字体">
+                    <option value="system">系统默认</option>
+                    <option value="Microsoft YaHei">微软雅黑</option>
+                    <option value="PingFang SC">苹方</option>
+                    <option value="Source Han Sans SC">思源黑体</option>
+                    <option value="SimSun">宋体</option>
+                    <option value="KaiTi">楷体</option>
+                    <option value="Arial">Arial</option>
+                    <option value="Georgia">Georgia</option>
+                    <option value="Times New Roman">Times New Roman</option>
+                  </select>
+                </div>
+                <div class="panel-row" data-el-row="fontAuth" hidden>
+                  <button type="button" class="font-load-btn" data-el-font-load title="授权访问本机字体">授权访问本机字体</button>
+                </div>
+                <div class="num-row" data-el-row="fontSize" hidden>
+                  <span class="row-label">字号</span>
+                  <span class="num-field">
+                    <input type="number" min="8" step="1" data-el-fontsize aria-label="字号">
+                    <span class="num-unit">px</span>
+                  </span>
                 </div>
                 <div class="slider-row" data-el-row="density">
                   <div class="slider-head">
@@ -179,10 +246,11 @@
                   </div>
                   <input type="range" min="0.05" max="0.95" step="0.01" value="0.5" data-el-mid aria-label="渐变中点位置">
                 </div>
-                <button type="button" class="btn btn-ghost btn-full btn-delete-element" data-el-delete>删除元素</button>
               </div>
             </div>
           </section>
+
+          <div class="panel-divider" data-mode-panel="create" aria-hidden="true"></div>
 
           <section class="panel-section" data-tab="static" data-mode-panel="image" aria-label="色彩">
             <header class="section-header">
@@ -495,18 +563,18 @@
                 </span>
               </div>
             </div>
-            <div class="toolbar-right">
-              <span class="info-pill"><span data-caption>等待素材</span></span>
-              <span class="info-pill"><span data-size-label>—</span></span>
-              <span class="info-pill"><span data-zoom-label>100%</span></span>
-            </div>
           </div>
           <figure class="canvas-wrap">
             <canvas data-canvas role="img" aria-label="导入图像转换后的点阵半调预览"></canvas>
             <canvas data-overlay class="canvas-overlay" aria-hidden="true"></canvas>
           </figure>
           <footer class="canvas-footer">
-            <span>滚轮缩放 拖拽平移 双击还原</span>
+            <span class="canvas-footer-hint">滚轮缩放 拖拽平移 双击还原</span>
+            <div class="canvas-footer-meta">
+              <span class="footer-item"><span data-caption>等待素材</span></span>
+              <span class="footer-item"><span data-zoom-label>100%</span></span>
+              <span class="footer-item"><span data-size-label>—</span></span>
+            </div>
           </footer>
         </main>
       </div>
