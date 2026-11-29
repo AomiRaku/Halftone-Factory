@@ -1,13 +1,13 @@
 :root {
   color-scheme: dark;
-  --bg-0: #0b0d12;
-  --bg-1: #10131a;
-  --bg-2: #151925;
-  --bg-3: #1c2130;
-  --bg-4: #252c3e;
-  --surface-hover: #1a1f2d;
-  --border-1: #1e2435;
-  --border-2: #2a3246;
+  --bg-0: #0f1219;
+  --bg-1: #141821;
+  --bg-2: #1a1f2c;
+  --bg-3: #222839;
+  --bg-4: #2b3346;
+  --surface-hover: #202635;
+  --border-1: #242c3e;
+  --border-2: #303a51;
   --text-1: #e6e9f2;
   --text-2: #b0b7c7;
   --text-3: #6f778a;
@@ -1697,13 +1697,13 @@ body.canvas-edit-mode .topbar-right .element-menu-wrap {
   cursor: grab;
   touch-action: none;
   background-image:
-    linear-gradient(45deg, #131722 25%, transparent 25%),
-    linear-gradient(-45deg, #131722 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, #131722 75%),
-    linear-gradient(-45deg, transparent 75%, #131722 75%);
+    linear-gradient(45deg, #171c27 25%, transparent 25%),
+    linear-gradient(-45deg, #171c27 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #171c27 75%),
+    linear-gradient(-45deg, transparent 75%, #171c27 75%);
   background-size: 18px 18px;
   background-position: 0 0, 0 9px, 9px -9px, -9px 0;
-  background-color: #1a1f2d;
+  background-color: #202635;
 }
 
 .canvas-wrap:active { cursor: grabbing; }
