@@ -2465,7 +2465,7 @@ const showConfirm = (message, opts = {}) => new Promise((resolve) => {
   cancel.addEventListener('click', () => cleanup(false));
 });
 
-const APP_VERSION = 'build 4616';
+const APP_VERSION = 'build 4617';
 
 // 单按钮提示弹窗（权限被拒绝等）
 const showAlert = (message, title = '提示') => new Promise((resolve) => {
@@ -2853,22 +2853,31 @@ const buildPointSet = (source, width, height, offsetX = 0, offsetY = 0) => {
   const centerY = height * 0.5;
   const points = [];
 
-  // 1) 将源图像缩放到 columns×rows 采样网格
-  sampleCanvas.width = columns;
-  sampleCanvas.height = rows;
-  sampleContext.clearRect(0, 0, columns, rows);
-  sampleContext.imageSmoothingEnabled = true;
-  sampleContext.imageSmoothingQuality = 'high';
-  const fit = getFit(source, columns, rows);
-  sampleContext.drawImage(source, fit.x, fit.y, fit.width, fit.height);
-
-  // 2) 读取所有采样点的像素值
-  const pixels = sampleContext.getImageData(0, 0, columns, rows).data;
+  // 1) 创造模式的源图已经是采样网格的 2 倍，直接按 2×2 像素块平均采样，
+  // 省掉整张源图的高质量缩小；图像模式仍走原来的高质量缩放。
+  const directSample = isCreateMode()
+    ? (source.width === columns * 2 && source.height === rows * 2 ? 2
+      : (source.width === columns && source.height === rows ? 1 : 0))
+    : 0;
+  let pixels;
+  if (directSample) {
+    const sourceContext = source.getContext('2d', { willReadFrequently: true });
+    pixels = sourceContext.getImageData(0, 0, source.width, source.height).data;
+  } else {
+    sampleCanvas.width = columns;
+    sampleCanvas.height = rows;
+    sampleContext.clearRect(0, 0, columns, rows);
+    sampleContext.imageSmoothingEnabled = true;
+    sampleContext.imageSmoothingQuality = 'high';
+    const fit = getFit(source, columns, rows);
+    sampleContext.drawImage(source, fit.x, fit.y, fit.width, fit.height);
+    pixels = sampleContext.getImageData(0, 0, columns, rows).data;
+  }
 
   // 创造模式下贴边的元素在缩小采样时，最外圈会和透明区域混合而变淡。
-  // 这里额外读取源图最外两格的原始像素，边缘格点改用原始像素采样。
+  // 2×2 直接采样不会引入透明边缘；只有非直接采样时才需要额外读取源图边缘像素。
   let edgePixels = null;
-  if (isCreateMode() && source.width > 0 && source.height > 0) {
+  if (!directSample && isCreateMode() && source.width > 0 && source.height > 0) {
     const edgeContext = source.getContext('2d', { willReadFrequently: true });
     const stripW = Math.max(1, Math.ceil((source.width / columns) * 2));
     const stripH = Math.max(1, Math.ceil((source.height / rows) * 2));
@@ -2902,6 +2911,18 @@ const buildPointSet = (source, width, height, offsetX = 0, offsetY = 0) => {
   const startRow = -marginY;
   const endRow = rows + marginY - 1;
 
+  // 循环外预先取出参数，避免每个点都重复读取 state / 计算常量
+  const hasRotation = state.rotation !== 0;
+  const invert = state.invert;
+  const softThreshold = state.threshold * (1 - state.detail);
+  const contrast = state.contrast;
+  const highlightDetail = state.highlightDetail;
+  const highlightExp = 1 - highlightDetail * 0.7;
+  const minStrength = 0.025 * (1 - state.detail * 0.85);
+  const colScale = columns / width;
+  const rowScale = rows / height;
+  const inv255 = 1 / 255;
+
   // 4) 遍历每个网格格点
   for (let row = startRow; row <= endRow; row += 1) {
     for (let column = startColumn; column <= endColumn; column += 1) {
@@ -2911,7 +2932,7 @@ const buildPointSet = (source, width, height, offsetX = 0, offsetY = 0) => {
       // 旋转坐标变换
       let ox = gx;
       let oy = gy;
-      if (state.rotation) {
+      if (hasRotation) {
         const dx = gx - centerX;
         const dy = gy - centerY;
         ox = dx * cosR - dy * sinR + centerX;
@@ -2923,55 +2944,79 @@ const buildPointSet = (source, width, height, offsetX = 0, offsetY = 0) => {
       // 采样原图像素
       // 采样下标要取点所在的采样格（floor），不能用 round：
       // round 会整体偏到右边/下边的格子，硬边元素（形状/文字）就会相对界定框偏移半格
-      const sc = Math.max(0, Math.min(columns - 1, Math.floor(ox / (width / columns))));
-      const sr = Math.max(0, Math.min(rows - 1, Math.floor(oy / (height / rows))));
+      const sc = Math.max(0, Math.min(columns - 1, Math.floor(ox * colScale)));
+      const sr = Math.max(0, Math.min(rows - 1, Math.floor(oy * rowScale)));
 
-      let pixelData = pixels;
-      let index = (sr * columns + sc) * 4;
-      // 贴近画布边缘的两格改用源图像素，避免缩小采样时边缘与透明区域混合变淡
-      if (edgePixels && (sc < 2 || sc >= columns - 2 || sr < 2 || sr >= rows - 2)) {
-        const sx = Math.max(0, Math.min(edgePixels.sourceWidth - 1,
-          Math.floor(((sc + 0.5) / columns) * edgePixels.sourceWidth)));
-        const sy = Math.max(0, Math.min(edgePixels.sourceHeight - 1,
-          Math.floor(((sr + 0.5) / rows) * edgePixels.sourceHeight)));
-        if (sr < 2) {
-          pixelData = edgePixels.top;
-          index = (sy * edgePixels.sourceWidth + sx) * 4;
-        } else if (sr >= rows - 2) {
-          pixelData = edgePixels.bottom;
-          index = ((sy - (edgePixels.sourceHeight - edgePixels.stripH)) * edgePixels.sourceWidth + sx) * 4;
-        } else if (sc < 2) {
-          pixelData = edgePixels.left;
-          index = (sy * edgePixels.stripW + sx) * 4;
-        } else if (sc >= columns - 2) {
-          pixelData = edgePixels.right;
-          index = (sy * edgePixels.stripW + (sx - (edgePixels.sourceWidth - edgePixels.stripW))) * 4;
+      let alpha, red, green, blue;
+      if (directSample === 2) {
+        const sx = sc * 2;
+        const sy = sr * 2;
+        const rowStride = source.width * 4;
+        const i0 = sy * rowStride + sx * 4;
+        const i1 = i0 + 4;
+        const i2 = i0 + rowStride;
+        const i3 = i2 + 4;
+        const alphaSum = pixels[i0 + 3] + pixels[i1 + 3] + pixels[i2 + 3] + pixels[i3 + 3];
+        if (alphaSum === 0) continue;
+        alpha = alphaSum * 0.25 * inv255;
+        red = Math.round((pixels[i0] + pixels[i1] + pixels[i2] + pixels[i3]) * 0.25);
+        green = Math.round((pixels[i0 + 1] + pixels[i1 + 1] + pixels[i2 + 1] + pixels[i3 + 1]) * 0.25);
+        blue = Math.round((pixels[i0 + 2] + pixels[i1 + 2] + pixels[i2 + 2] + pixels[i3 + 2]) * 0.25);
+      } else if (directSample === 1) {
+        const index = (sr * source.width + sc) * 4;
+        alpha = pixels[index + 3] * inv255;
+        red = pixels[index];
+        green = pixels[index + 1];
+        blue = pixels[index + 2];
+      } else {
+        let pixelData = pixels;
+        let index = (sr * columns + sc) * 4;
+        // 非直接采样时，贴近画布边缘的两格改用源图像素，避免缩小采样时边缘与透明区域混合变淡
+        if (edgePixels && (sc < 2 || sc >= columns - 2 || sr < 2 || sr >= rows - 2)) {
+          const sx = Math.max(0, Math.min(edgePixels.sourceWidth - 1,
+            Math.floor(((sc + 0.5) / columns) * edgePixels.sourceWidth)));
+          const sy = Math.max(0, Math.min(edgePixels.sourceHeight - 1,
+            Math.floor(((sr + 0.5) / rows) * edgePixels.sourceHeight)));
+          if (sr < 2) {
+            pixelData = edgePixels.top;
+            index = (sy * edgePixels.sourceWidth + sx) * 4;
+          } else if (sr >= rows - 2) {
+            pixelData = edgePixels.bottom;
+            index = ((sy - (edgePixels.sourceHeight - edgePixels.stripH)) * edgePixels.sourceWidth + sx) * 4;
+          } else if (sc < 2) {
+            pixelData = edgePixels.left;
+            index = (sy * edgePixels.stripW + sx) * 4;
+          } else if (sc >= columns - 2) {
+            pixelData = edgePixels.right;
+            index = (sy * edgePixels.stripW + (sx - (edgePixels.sourceWidth - edgePixels.stripW))) * 4;
+          }
         }
+        alpha = pixelData[index + 3] * inv255;
+        red = pixelData[index];
+        green = pixelData[index + 1];
+        blue = pixelData[index + 2];
       }
-      const alpha = pixelData[index + 3] / 255;
       if (alpha <= 0.01) continue;
-
-      const red = pixelData[index];
-      const green = pixelData[index + 1];
-      const blue = pixelData[index + 2];
       // BT.709 标准亮度公式
-      const luminance = (red * 0.2126 + green * 0.7152 + blue * 0.0722) / 255;
-      const tone = state.invert ? luminance : 1 - luminance;
+      const luminance = (red * 0.2126 + green * 0.7152 + blue * 0.0722) * inv255;
+      const tone = invert ? luminance : 1 - luminance;
 
       // 强度曲线：阈值 + 对比 + 暗部细节 + 亮部细节（knee point 在 0.5）
-      const softThreshold = state.threshold * (1 - state.detail);
-      const rawStrength = (tone - softThreshold) * state.contrast + softThreshold;
+      const rawStrength = (tone - softThreshold) * contrast + softThreshold;
       const knee = 0.5;
       let strength;
       if (rawStrength <= knee) {
-        const h = state.highlightDetail;
-        const t = clamp(rawStrength / knee, 0, 1);
-        strength = knee * Math.pow(t, 1 - h * 0.7);
+        const t = rawStrength > 0 ? rawStrength / knee : 0;
+        strength = highlightDetail
+          ? knee * Math.pow(t, highlightExp)
+          : knee * t;
       } else {
         strength = rawStrength;
       }
-      strength = clamp(strength, 0, 1) * alpha;
-      if (strength <= 0.025 * (1 - state.detail * 0.85)) continue;
+      if (strength < 0) strength = 0;
+      else if (strength > 1) strength = 1;
+      strength *= alpha;
+      if (strength <= minStrength) continue;
 
       points.push({
         x: ox + offsetX,
@@ -2993,7 +3038,13 @@ const rebuildPointSets = (width, height, offsetX = 0, offsetY = 0) => {
   const signature = getPointSetSignature(width, height, offsetX, offsetY);
   if (isCreateMode()) {
     if (state.pointSetSignature === signature && state.pointSets.length === 1) return;
-    const composed = getCreativeCanvas(width, height);
+    // 直接在采样网格尺寸上合成元素，避免每次拖拽都先画 3000×3000 再高质量缩小到采样网格。
+    // 元素全部使用归一化坐标，因此合成结果与“全尺寸绘制后再缩小”的网点采样一致。
+    const sampleW = Math.max(1, Math.ceil(width / state.step));
+    const sampleH = Math.max(1, Math.ceil(height / state.step));
+    // 常规情况 2 倍超采样保留细节；点阵极大时改为 1 倍，避免采样画布和像素读取量爆炸
+    const supersample = sampleW * sampleH > 400000 ? 1 : 2;
+    const composed = getCreativeCanvas(sampleW * supersample, sampleH * supersample);
     state.pointSets = [buildPointSet(composed, width, height, 0, 0)];
     state.pointSetSignature = signature;
     return;
@@ -3020,7 +3071,7 @@ const invalidatePointSets = () => {
 // 性能关键：使用 Path2D + batches 分桶，相同颜色/透明度/线宽的点聚合到同一个 Path2D，一次 fill/stroke
 // CHUNK=20000：单个 Path2D 过大时拆分成多个，避免浏览器卡顿
 const drawPointSet = (points, paper, ink, colourCtx, opacity = 1) => {
-  // 预览时点阵步长变粗，但点大小保持正常，避免拖动时波点突然变大
+  // 点大小始终按正常点阵步长计算，不随拖拽/预览改变
   const baseRadius = state.step * 0.5 * state.scale;
   const shape = state.shape;
   const allowTransparency = state.allowTransparency;
@@ -3045,6 +3096,14 @@ const drawPointSet = (points, paper, ink, colourCtx, opacity = 1) => {
     preFillStr = `rgb(${preQR} ${preQG} ${preQB})`;
   }
 
+  // 创造模式默认是纯色 + 不启用半透明点：全部点可以合进同一个 Path2D，
+  // 跳过每个点的颜色计算、字符串 batch key 和 Map 查找。
+  const fastFillBatch = pureMode && !allowTransparency
+    && (shape === 'dot' || shape === 'square' || shape === 'triangle');
+  const fastBatch = fastFillBatch
+    ? { paths: [new Path2D()], count: 0 }
+    : null;
+
   for (let i = 0, len = points.length; i < len; i += 1) {
     const point = points[i];
     if (point.strength <= 0.018) continue;
@@ -3053,45 +3112,54 @@ const drawPointSet = (points, paper, ink, colourCtx, opacity = 1) => {
     const x = point.x;
     const y = point.y;
 
-    // 颜色量化：RGB 各右移 5 位再乘 32，量化到 32 级
-    let fillStr, QR, QG, QB;
-    if (pureMode) {
-      fillStr = preFillStr;
-      QR = preQR; QG = preQG; QB = preQB;
+    let path;
+    if (fastBatch) {
+      if (fastBatch.count > 0 && fastBatch.count % CHUNK === 0) {
+        fastBatch.paths.push(new Path2D());
+      }
+      path = fastBatch.paths[fastBatch.paths.length - 1];
+      fastBatch.count++;
     } else {
-      const colour = getMarkColour(point, paper, ink, point.strength, colourCtx);
-      QR = (colour.r >> 5) * 32;
-      QG = (colour.g >> 5) * 32;
-      QB = (colour.b >> 5) * 32;
-      fillStr = `rgb(${QR} ${QG} ${QB})`;
-    }
+      // 颜色量化：RGB 各右移 5 位再乘 32，量化到 32 级
+      let fillStr, QR, QG, QB;
+      if (pureMode) {
+        fillStr = preFillStr;
+        QR = preQR; QG = preQG; QB = preQB;
+      } else {
+        const colour = getMarkColour(point, paper, ink, point.strength, colourCtx);
+        QR = (colour.r >> 5) * 32;
+        QG = (colour.g >> 5) * 32;
+        QB = (colour.b >> 5) * 32;
+        fillStr = `rgb(${QR} ${QG} ${QB})`;
+      }
 
-    const alpha = allowTransparency
-      ? clamp(0.18 + point.strength * 0.92, 0, 1)
-      : 1;
-    const alphaBucket = Math.round(alpha * 20) / 20;
+      const alpha = allowTransparency
+        ? clamp(0.18 + point.strength * 0.92, 0, 1)
+        : 1;
+      const alphaBucket = Math.round(alpha * 20) / 20;
 
-    // 构造 batch key：颜色 + alpha + (线形额外)线宽
-    let batchKey;
-    let extra = 0;
-    if (shape !== 'dot' && shape !== 'square' && shape !== 'triangle') {
-      extra = Math.max(1, Math.round(radius * (shape === 'slash' ? 0.88 : shape === 'plus' ? 0.66 : 0.44)) * 10);
-      batchKey = `${QR}|${QG}|${QB}|${alphaBucket}|${extra}`;
-    } else {
-      batchKey = `${QR}|${QG}|${QB}|${alphaBucket}`;
-    }
+      // 构造 batch key：颜色 + alpha + (线形额外)线宽
+      let batchKey;
+      let extra = 0;
+      if (shape !== 'dot' && shape !== 'square' && shape !== 'triangle') {
+        extra = Math.max(1, Math.round(radius * (shape === 'slash' ? 0.88 : shape === 'plus' ? 0.66 : 0.44)) * 10);
+        batchKey = `${QR}|${QG}|${QB}|${alphaBucket}|${extra}`;
+      } else {
+        batchKey = `${QR}|${QG}|${QB}|${alphaBucket}`;
+      }
 
-    let batch = batches.get(batchKey);
-    if (!batch) {
-      batch = { paths: [new Path2D()], fillStr, alpha: alphaBucket, lineWidth: extra ? extra / 10 : 0, count: 0 };
-      batches.set(batchKey, batch);
-    }
+      let batch = batches.get(batchKey);
+      if (!batch) {
+        batch = { paths: [new Path2D()], fillStr, alpha: alphaBucket, lineWidth: extra ? extra / 10 : 0, count: 0 };
+        batches.set(batchKey, batch);
+      }
 
-    if (batch.count > 0 && batch.count % CHUNK === 0) {
-      batch.paths.push(new Path2D());
+      if (batch.count > 0 && batch.count % CHUNK === 0) {
+        batch.paths.push(new Path2D());
+      }
+      path = batch.paths[batch.paths.length - 1];
+      batch.count++;
     }
-    const path = batch.paths[batch.paths.length - 1];
-    batch.count++;
 
     // 根据形状向 Path2D 添加路径
     if (shape === 'dot') {
@@ -3164,6 +3232,12 @@ const drawPointSet = (points, paper, ink, colourCtx, opacity = 1) => {
   }
 
   // 按 batch 批量绘制
+  if (fastBatch) {
+    context.fillStyle = preFillStr;
+    context.globalAlpha = opacity;
+    for (const path of fastBatch.paths) context.fill(path);
+  }
+
   for (const batch of batches.values()) {
     context.fillStyle = batch.fillStr;
     context.strokeStyle = batch.fillStr;
@@ -3282,7 +3356,14 @@ const render = () => {
   const height = dims.height;
   const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
   const sampleScale = Math.max(1, state.canvasScale || 1);
-  const ratio = pixelRatio * sampleScale;
+  const fullRatio = pixelRatio * sampleScale;
+  // 拖拽时按当前屏幕显示倍率渲染，画布上的波点数量/大小不变，
+  // 但不必把 3000×3000 的整张点阵画到屏幕外的分辨率；松手后恢复完整分辨率。
+  // 仅当屏幕上的点距已经小于 3px（超密点阵）时才降低物理分辨率，正常密度保持全分辨率。
+  const screenStep = state.viewScale * state.step;
+  const ratio = state.draggingElement && screenStep < 3
+    ? Math.max(0.75, Math.min(fullRatio, state.viewScale * pixelRatio * 2))
+    : fullRatio;
   const deviceWidth = Math.max(1, Math.round(width * ratio));
   const deviceHeight = Math.max(1, Math.round(height * ratio));
 
@@ -3340,17 +3421,20 @@ const render = () => {
   context.globalAlpha = 1;
 
   // 5) 写入渲染缓存
+  // 拖拽过程中跳过整张画布到缓存画布的拷贝（大画布上这一步很贵），松手后再写入。
   context.setTransform(1, 0, 0, 1, 0, 0);
-  if (!renderCache.canvas || renderCache.canvas.width !== deviceWidth || renderCache.canvas.height !== deviceHeight) {
-    renderCache.canvas = document.createElement('canvas');
-    renderCache.canvas.width = deviceWidth;
-    renderCache.canvas.height = deviceHeight;
-    renderCache.ctx = renderCache.canvas.getContext('2d');
+  if (!state.draggingElement) {
+    if (!renderCache.canvas || renderCache.canvas.width !== deviceWidth || renderCache.canvas.height !== deviceHeight) {
+      renderCache.canvas = document.createElement('canvas');
+      renderCache.canvas.width = deviceWidth;
+      renderCache.canvas.height = deviceHeight;
+      renderCache.ctx = renderCache.canvas.getContext('2d');
+    }
+    renderCache.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    renderCache.ctx.clearRect(0, 0, deviceWidth, deviceHeight);
+    renderCache.ctx.drawImage(canvas, 0, 0, deviceWidth, deviceHeight, 0, 0, deviceWidth, deviceHeight);
+    renderCache.signature = sig;
   }
-  renderCache.ctx.setTransform(1, 0, 0, 1, 0, 0);
-  renderCache.ctx.clearRect(0, 0, deviceWidth, deviceHeight);
-  renderCache.ctx.drawImage(canvas, 0, 0, deviceWidth, deviceHeight, 0, 0, deviceWidth, deviceHeight);
-  renderCache.signature = sig;
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
 
   updateOutputs();
