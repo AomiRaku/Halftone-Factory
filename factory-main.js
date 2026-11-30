@@ -14,6 +14,7 @@ const canvasScrollbarY = document.querySelector('[data-scrollbar-y]');
 const canvasScrollbarThumbX = document.querySelector('[data-scrollbar-thumb-x]');
 const canvasScrollbarThumbY = document.querySelector('[data-scrollbar-thumb-y]');
 const canvasScrollbarCorner = document.querySelector('[data-scrollbar-corner]');
+const canvasDropHint = document.querySelector('[data-drop-hint]');
 const sizeLabel = document.querySelector('[data-size-label]');
 const fileInputs = document.querySelectorAll('[data-file-input]');
 const downloadPngButton = document.querySelector('[data-download-png]') || document.querySelector('[data-download]');
@@ -2616,7 +2617,7 @@ const showConfirm = (message, opts = {}) => new Promise((resolve) => {
   cancel.addEventListener('click', () => cleanup(false));
 });
 
-const APP_VERSION = 'build 5206';
+const APP_VERSION = 'build 5207';
 
 // 单按钮提示弹窗（权限被拒绝等）
 const showAlert = (message, title = '提示') => new Promise((resolve) => {
@@ -5355,20 +5356,68 @@ if (canvas && context) {
   });
 
   // 禁用浏览器默认拖放；图像模式下允许把图片文件拖入打开
-  document.addEventListener('dragenter', (event) => event.preventDefault());
-  document.addEventListener('dragover', (event) => event.preventDefault());
+  let fileDragDepth = 0;
+  const hasFileDrag = (event) => {
+    const dt = event.dataTransfer;
+    if (!dt) return false;
+    if (Array.from(dt.types || []).includes('Files')) return true;
+    return Array.from(dt.items || []).some((item) => item.kind === 'file');
+  };
+  const hasImageDrag = (event) => {
+    const items = Array.from(event.dataTransfer?.items || []).filter((item) => item.kind === 'file');
+    if (items.length === 0) return true;
+    return items.some((item) => !item.type || item.type.startsWith('image/'));
+  };
+  const showDropHint = () => canvasDropHint?.classList.add('is-active');
+  const hideDropHint = () => canvasDropHint?.classList.remove('is-active');
+
+  document.addEventListener('dragenter', (event) => {
+    if (!hasFileDrag(event)) return;
+    event.preventDefault();
+    fileDragDepth += 1;
+    if (!isCreateMode() && hasImageDrag(event)) showDropHint();
+    else hideDropHint();
+  });
+  document.addEventListener('dragover', (event) => {
+    if (!hasFileDrag(event)) return;
+    event.preventDefault();
+    const accept = !isCreateMode() && hasImageDrag(event);
+    if (event.dataTransfer) event.dataTransfer.dropEffect = accept ? 'copy' : 'none';
+    if (accept) showDropHint();
+    else hideDropHint();
+  });
+  document.addEventListener('dragleave', (event) => {
+    if (event.relatedTarget === null) {
+      fileDragDepth = 0;
+      hideDropHint();
+      return;
+    }
+    if (!hasFileDrag(event)) return;
+    fileDragDepth = Math.max(0, fileDragDepth - 1);
+    if (fileDragDepth === 0) hideDropHint();
+  });
   document.addEventListener('drop', (event) => {
     event.preventDefault();
+    fileDragDepth = 0;
+    hideDropHint();
     if (isCreateMode()) return;
     const files = Array.from(event.dataTransfer?.files || []).filter(isImageFile);
     if (files.length === 0) return;
     event.stopPropagation();
     void loadMediaFiles(files);
   });
+  document.addEventListener('dragend', () => {
+    fileDragDepth = 0;
+    hideDropHint();
+  });
   document.addEventListener('dragstart', (event) => {
     const target = event.target;
     if (target instanceof Element && target.closest('[draggable="true"]')) return;
     event.preventDefault();
+  });
+  window.addEventListener('blur', () => {
+    fileDragDepth = 0;
+    hideDropHint();
   });
 
   // 窗口 resize 只重绘，不重置缩放；保持当前缩放并重新居中

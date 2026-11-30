@@ -1979,6 +1979,36 @@ body.canvas-edit-mode .topbar-right .element-menu-wrap {
   cursor: default;
 }
 
+/* 图片拖入反馈 */
+.canvas-drop-hint {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+  border: 2px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  transition: opacity 120ms var(--ease);
+}
+
+.canvas-drop-hint.is-active {
+  opacity: 1;
+}
+
+.canvas-drop-hint__label {
+  padding: 10px 16px;
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  background: var(--bg-2);
+  color: var(--text-1);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+
 .canvas-wrap canvas {
   display: block;
   position: absolute;
