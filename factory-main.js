@@ -2617,7 +2617,7 @@ const showConfirm = (message, opts = {}) => new Promise((resolve) => {
   cancel.addEventListener('click', () => cleanup(false));
 });
 
-const APP_VERSION = 'build 5209';
+const APP_VERSION = 'build 5210';
 
 // 单按钮提示弹窗（权限被拒绝等）
 const showAlert = (message, title = '提示') => new Promise((resolve) => {
@@ -4601,6 +4601,36 @@ if (canvas && context) {
   let pinchStartViewX = 0;
   let pinchStartViewY = 0;
 
+  // 触屏/手写笔：判断落点是否在选中元素的手柄或界定框内
+  const getTouchSelectedTarget = (event) => {
+    const selected = getSelectedElement();
+    if (!selected) return null;
+    const p = canvasPointFromEvent(event);
+    const dims = getCanvasDimensions(null);
+    const grab = 10 / Math.max(0.05, p.scale);
+
+    if (selected.type === 'gradient') {
+      const handles = getGradientHandles(selected, dims.width, dims.height);
+      const nearHandle = [handles.p1, handles.p2, handles.midPoint]
+        .some((point) => distanceBetween(p, point) <= grab);
+      return nearHandle ? 'handle' : null;
+    }
+
+    const h = getElementHandles(selected, dims.width, dims.height);
+    const controlPoints = [h.rotate, ...h.handles];
+    if (selected.shape === 'polygon') controlPoints.push(h.plus, h.minus);
+    if (controlPoints.some((point) => distanceBetween(p, point) <= grab)) return 'handle';
+
+    const dx = p.x - h.cx;
+    const dy = p.y - h.cy;
+    const cos = Math.cos(-h.rotation);
+    const sin = Math.sin(-h.rotation);
+    const lx = dx * cos - dy * sin;
+    const ly = dx * sin + dy * cos;
+    if (Math.abs(lx) <= h.rx + grab && Math.abs(ly) <= h.ry + grab) return 'box';
+    return null;
+  };
+
   canvasWrap.addEventListener('pointerdown', (event) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     // 创造模式按住空格：从任意位置平移画布，不选中/移动元素
@@ -4634,6 +4664,46 @@ if (canvas && context) {
     }
     // 创造模式：先尝试选中/拖拽元素或手柄
     if (isCreateMode() && editPointerId === null) {
+      const touchLike = event.pointerType === 'touch' || event.pointerType === 'pen';
+      if (touchLike) {
+        const target = getTouchSelectedTarget(event);
+        if (target === 'handle' && beginCanvasEdit(event)) {
+          editPointerId = event.pointerId;
+          state.draggingElement = true;
+          state.dragChanged = false;
+          canvasWrap.setPointerCapture(event.pointerId);
+          canvasWrap.style.cursor = editDragCursor;
+          return;
+        }
+        if (target === 'box') {
+          const selected = getSelectedElement();
+          if (selected) {
+            const p = canvasPointFromEvent(event);
+            selectElement(selected.id);
+            editDrag = {
+              kind: 'move',
+              id: selected.id,
+              start: p,
+              origin: { x: selected.x, y: selected.y }
+            };
+            editDragCursor = 'grabbing';
+            editPointerId = event.pointerId;
+            state.draggingElement = true;
+            state.dragChanged = false;
+            canvasWrap.setPointerCapture(event.pointerId);
+            canvasWrap.style.cursor = 'grabbing';
+            return;
+          }
+        }
+        // 没有选中元素，或落点在界定框外：直接平移画布
+        gestureMode = null;
+        state.draggingElement = false;
+        state.dragChanged = false;
+        canvasWrap.setPointerCapture(event.pointerId);
+        pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        canvasWrap.style.cursor = 'grabbing';
+        return;
+      }
       if (beginCanvasEdit(event)) {
         editPointerId = event.pointerId;
         state.draggingElement = true;
@@ -4642,8 +4712,8 @@ if (canvas && context) {
         canvasWrap.style.cursor = editDragCursor;
         return;
       }
-      // 鼠标未按空格时，空白处不平移；触屏/手写笔保留空白拖动平移
-      if (event.pointerType === 'mouse') return;
+      // 鼠标未按空格时，空白处不平移
+      return;
     }
     canvasWrap.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -4721,6 +4791,13 @@ if (canvas && context) {
   });
 
   const endPointer = (event) => {
+    const pointer = pointers.get(event.pointerId);
+    const touchTap = isCreateMode()
+      && pointer
+      && event.pointerType !== 'mouse'
+      && pointers.size === 1
+      && gestureMode !== 'pinch'
+      && !pointer._panMoved;
     endCanvasEdit(event);
     pointers.delete(event.pointerId);
     if (pointers.size === 0) {
@@ -4737,6 +4814,20 @@ if (canvas && context) {
       p._panMoved = false;
       p._panPrevX = p.x;
       p._panPrevY = p.y;
+    }
+    if (touchTap) {
+      const p = canvasPointFromEvent({ clientX: pointer.x, clientY: pointer.y });
+      const dims = getCanvasDimensions(null);
+      let hit = null;
+      for (let i = state.elements.length - 1; i >= 0; i -= 1) {
+        const el = state.elements[i];
+        if (el.type !== 'shape' && el.type !== 'text') continue;
+        if (hitTestElement(el, p.x, p.y, dims.width, dims.height)) {
+          hit = el;
+          break;
+        }
+      }
+      selectElement(hit?.id ?? null);
     }
   };
 
