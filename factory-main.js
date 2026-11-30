@@ -1923,7 +1923,7 @@ const getCanvasHoverCursor = (event) => {
   if (state.canvasEditMode) {
     const handle = getCanvasEditHandles(width, height)
       .find((item) => distanceBetween(p, item) <= grab);
-    return handle ? getResizeCursor(0, handle.axis, handle.sx, handle.sy) : 'grab';
+    return handle ? getResizeCursor(0, handle.axis, handle.sx, handle.sy) : '';
   }
 
   if (selected) {
@@ -2617,7 +2617,7 @@ const showConfirm = (message, opts = {}) => new Promise((resolve) => {
   cancel.addEventListener('click', () => cleanup(false));
 });
 
-const APP_VERSION = 'build 5207';
+const APP_VERSION = 'build 5209';
 
 // 单按钮提示弹窗（权限被拒绝等）
 const showAlert = (message, title = '提示') => new Promise((resolve) => {
@@ -4590,6 +4590,8 @@ if (canvas && context) {
   // 用 Map 追踪所有活动指针（支持触屏多指）
   const pointers = new Map();
   let gestureMode = null; // 'pan' | 'pinch' | null
+  let spaceHeld = false;
+  let lastCanvasHover = null;
 
   // 捏合手势的起始基准（用于按比例缩放且保持捏合中心位置不变）
   let pinchStartDist = 0;
@@ -4601,7 +4603,17 @@ if (canvas && context) {
 
   canvasWrap.addEventListener('pointerdown', (event) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
-    // 画布尺寸编辑模式：拖拽边框手柄调整尺寸，拖拽其它位置平移
+    // 创造模式按住空格：从任意位置平移画布，不选中/移动元素
+    if (isCreateMode() && spaceHeld && event.pointerType !== 'touch') {
+      gestureMode = null;
+      state.draggingElement = false;
+      state.dragChanged = false;
+      canvasWrap.setPointerCapture(event.pointerId);
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      canvasWrap.style.cursor = 'grabbing';
+      return;
+    }
+    // 画布尺寸编辑模式：拖拽边框手柄调整尺寸，空白处仅空格平移
     if (isCreateMode() && state.canvasEditMode) {
       if (editPointerId === null) {
         if (beginCanvasEdit(event)) {
@@ -4610,31 +4622,28 @@ if (canvas && context) {
           state.dragChanged = false;
           canvasWrap.setPointerCapture(event.pointerId);
           canvasWrap.style.cursor = editDragCursor;
-        } else {
-          editPointerId = event.pointerId;
-          editDrag = {
-            kind: 'canvas-pan',
-            startClientX: event.clientX,
-            startClientY: event.clientY,
-            startViewX: state.viewX,
-            startViewY: state.viewY
-          };
-          state.draggingElement = false;
-          state.dragChanged = false;
-          canvasWrap.setPointerCapture(event.pointerId);
-          canvasWrap.style.cursor = 'grabbing';
+          return;
         }
       }
+      if (event.pointerType === 'mouse') return;
+      // 触屏在手柄之外仍可空白拖动平移
+      canvasWrap.setPointerCapture(event.pointerId);
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      canvasWrap.style.cursor = 'grabbing';
       return;
     }
-    // 创造模式：先尝试选中/拖拽元素或手柄，没命中再走平移
-    if (isCreateMode() && editPointerId === null && beginCanvasEdit(event)) {
-      editPointerId = event.pointerId;
-      state.draggingElement = true;
-      state.dragChanged = false;
-      canvasWrap.setPointerCapture(event.pointerId);
-      canvasWrap.style.cursor = editDragCursor;
-      return;
+    // 创造模式：先尝试选中/拖拽元素或手柄
+    if (isCreateMode() && editPointerId === null) {
+      if (beginCanvasEdit(event)) {
+        editPointerId = event.pointerId;
+        state.draggingElement = true;
+        state.dragChanged = false;
+        canvasWrap.setPointerCapture(event.pointerId);
+        canvasWrap.style.cursor = editDragCursor;
+        return;
+      }
+      // 鼠标未按空格时，空白处不平移；触屏/手写笔保留空白拖动平移
+      if (event.pointerType === 'mouse') return;
     }
     canvasWrap.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -4642,8 +4651,9 @@ if (canvas && context) {
   });
 
   canvasWrap.addEventListener('pointermove', (event) => {
+    lastCanvasHover = event;
     if (pointers.size === 0 && editPointerId === null && isCreateMode()) {
-      canvasWrap.style.cursor = getCanvasHoverCursor(event);
+      canvasWrap.style.cursor = spaceHeld ? 'grab' : getCanvasHoverCursor(event);
     }
     if (!pointers.has(event.pointerId)) return;
 
@@ -4715,7 +4725,9 @@ if (canvas && context) {
     pointers.delete(event.pointerId);
     if (pointers.size === 0) {
       gestureMode = null;
-      canvasWrap.style.cursor = isCreateMode() ? getCanvasHoverCursor(event) : '';
+      canvasWrap.style.cursor = isCreateMode()
+        ? (spaceHeld ? 'grab' : getCanvasHoverCursor(event))
+        : '';
     } else if (pointers.size === 1) {
       // 双指松手变单指：重置为平移起点，避免跳变
       const [p] = pointers.values();
@@ -4733,6 +4745,9 @@ if (canvas && context) {
   canvasWrap.addEventListener('pointerleave', (event) => {
     // 按住手柄拖到画布外时，pointerleave 不应结束拖拽（window 上会继续跟踪）
     if (editPointerId === event.pointerId) return;
+    // 指针已登记为拖拽，或已被画布捕获时，不因离开画布而结束
+    if (pointers.has(event.pointerId)) return;
+    if (canvasWrap.hasPointerCapture?.(event.pointerId)) return;
     endPointer(event);
   });
 
@@ -5198,6 +5213,18 @@ if (canvas && context) {
     }
   });
   document.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' && isCreateMode()) {
+      const active = document.activeElement;
+      const tag = active?.tagName;
+      const typing = active?.isContentEditable || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if (!typing) {
+        spaceHeld = true;
+        canvasWrap.classList.add('is-space-pan');
+        if (canvasWrap.matches(':hover')) e.preventDefault();
+        if (pointers.size > 0) canvasWrap.style.cursor = 'grabbing';
+        else if (editPointerId === null) canvasWrap.style.cursor = 'grab';
+      }
+    }
     if (e.key === 'Escape') {
       if (state.canvasEditMode && !document.querySelector('.confirm-overlay')) {
         e.preventDefault();
@@ -5223,6 +5250,22 @@ if (canvas && context) {
         deleteSelectedElement();
       }
     }
+  });
+
+  document.addEventListener('keyup', (e) => {
+    if (e.code !== 'Space' || !spaceHeld) return;
+    spaceHeld = false;
+    canvasWrap.classList.remove('is-space-pan');
+    if (pointers.size > 0) {
+      canvasWrap.style.cursor = 'grabbing';
+    } else if (editPointerId === null) {
+      canvasWrap.style.cursor = lastCanvasHover ? getCanvasHoverCursor(lastCanvasHover) : '';
+    }
+  });
+
+  window.addEventListener('blur', () => {
+    spaceHeld = false;
+    canvasWrap.classList.remove('is-space-pan');
   });
 
   // 播放/暂停按钮（视频/GIF 素材）

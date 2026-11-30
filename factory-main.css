@@ -1813,6 +1813,19 @@ body.canvas-edit-mode .topbar-right .element-menu-wrap {
 
 .canvas-wrap:active { cursor: grabbing; }
 
+/* 创造模式：只有按住空格才显示平移光标 */
+body.mode-create .canvas-wrap {
+  cursor: default;
+}
+
+body.mode-create .canvas-wrap.is-space-pan {
+  cursor: grab;
+}
+
+body.mode-create .canvas-wrap.is-space-pan:active {
+  cursor: grabbing;
+}
+
 /* 缩放/平移超出视口时的悬浮滚动条 */
 .canvas-scrollbars {
   position: absolute;
