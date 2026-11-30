@@ -2616,7 +2616,7 @@ const showConfirm = (message, opts = {}) => new Promise((resolve) => {
   cancel.addEventListener('click', () => cleanup(false));
 });
 
-const APP_VERSION = 'build 5205';
+const APP_VERSION = 'build 5206';
 
 // 单按钮提示弹窗（权限被拒绝等）
 const showAlert = (message, title = '提示') => new Promise((resolve) => {
@@ -4430,6 +4430,9 @@ if (canvas && context) {
   closeBtn?.addEventListener('click', () => {
     mobileTip?.classList.add('hidden');
   });
+
+  // 创作区域禁用浏览器右键菜单
+  canvasWrap.addEventListener('contextmenu', (event) => event.preventDefault());
 
   // 画布交互：滚轮缩放（以鼠标位置为中心）
   canvasWrap.addEventListener('wheel', (event) => {
